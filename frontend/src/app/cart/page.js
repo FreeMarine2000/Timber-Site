@@ -85,6 +85,8 @@ export default function CartPage() {
   const quoting = priced.status === 'loading';
   const quoteFailed = priced.status === 'error'; // then no price is shown at all
   const quoteError = priced.error;
+  // Lines asking for more than is in stock (custom cuts are always available).
+  const shortLines = (quote?.items || []).filter((line) => line.in_stock === false);
 
   // Restore saved delivery details, then fill gaps from the account.
   useEffect(() => {
@@ -146,6 +148,7 @@ export default function CartPage() {
         setFieldErrors(errors);
       }
       if (error?.response?.data?.code === 'email_unverified') refreshAuth().catch(() => {});
+      if (error?.response?.data?.code === 'out_of_stock') priced.retry(); // re-quote to show what is left
       setSubmitError(apiErrorMessage(error, 'We could not place your order. Please try again.'));
       setIsSubmitting(false);
     }
@@ -216,6 +219,11 @@ export default function CartPage() {
                           </p>
                           {item.quantity > 1 && (
                             pricedLine && <p className="text-xs text-stone-500">{money(pricedLine.unit_price)} each</p>
+                          )}
+                          {pricedLine && pricedLine.in_stock === false && (
+                            <p className="text-xs font-semibold text-red-600 dark:text-red-400" role="alert">
+                              {pricedLine.available > 0 ? `Only ${pricedLine.available} left` : 'Out of stock'}
+                            </p>
                           )}
                         </div>
                       </div>
@@ -317,9 +325,10 @@ export default function CartPage() {
               )}
             </div>
 
-            <button type="submit" disabled={isSubmitting || mustVerify || priced.status !== 'ready'} className="mt-8 w-full inline-flex items-center justify-center gap-2 bg-white text-stone-900 dark:bg-stone-900 dark:text-white py-3 rounded-xl font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors disabled:opacity-60 disabled:cursor-not-allowed">
+            <button type="submit" disabled={isSubmitting || mustVerify || shortLines.length > 0 || priced.status !== 'ready'} className="mt-8 w-full inline-flex items-center justify-center gap-2 bg-white text-stone-900 dark:bg-stone-900 dark:text-white py-3 rounded-xl font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors disabled:opacity-60 disabled:cursor-not-allowed">
               {isSubmitting ? 'Placing order…' : 'Place order'}
             </button>
+            {shortLines.length > 0 && <p className="mt-4 text-xs text-red-300 dark:text-red-600" role="alert">Some items are short of stock. Lower the quantity or remove them to place the order.</p>}
             {mustVerify && <p className="mt-4 text-xs text-white/80 dark:text-stone-600">Confirm your email address to place this order.</p>}
             {submitError && <p className="mt-4 text-xs text-red-300 dark:text-red-600" role="alert">{submitError}</p>}
             <p className="text-xs text-white/60 dark:text-stone-500 mt-4">

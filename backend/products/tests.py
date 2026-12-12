@@ -630,6 +630,15 @@ class OrderStatusTests(BaseCase):
             stale.transition_to(S.CANCELLED)  # rechecked against the locked row
         self.assertEqual(OrderStatusChange.objects.filter(order=order).count(), 1)
 
+    def test_the_order_page_shows_progress_without_staff_details(self):
+        order = self.new_order()
+        order.transition_to(S.CONFIRMED, by=self.staff, note="internal: checked the yard")
+        data = self.client.get(f"/api/orders/{order.reference}/").data
+        self.assertEqual(data["status"], S.CONFIRMED)
+        self.assertEqual([step["status"] for step in data["status_history"]], [S.RECEIVED, S.CONFIRMED])
+        self.assertNotIn("checked the yard", json.dumps(data))
+        self.assertNotIn("staff@example.com", json.dumps(data))
+
     def test_admin_changes_status_only_through_actions(self):
         first, second = self.new_order(), self.new_order()
         second.transition_to(S.CANCELLED)

@@ -178,7 +178,7 @@ class OrderViewSet(viewsets.GenericViewSet):
 
     @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
     def mine(self, request):
-        orders = OrderSnapshot.objects.filter(user=request.user)[:100]
+        orders = OrderSnapshot.objects.filter(user=request.user).prefetch_related('status_changes')[:100]
         return Response(OrderDetailSerializer(orders, many=True).data)
 
 

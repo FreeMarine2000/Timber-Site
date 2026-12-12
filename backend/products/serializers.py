@@ -79,11 +79,18 @@ class OrderPublicSerializer(serializers.ModelSerializer):
     """What anyone holding the order reference may see (no address or phone)."""
 
     items = serializers.SerializerMethodField()
+    status_history = serializers.SerializerMethodField()
 
     class Meta:
         model = OrderSnapshot
-        fields = ['reference', 'status', 'items', 'subtotal', 'shipping', 'tax',
+        fields = ['reference', 'status', 'status_history', 'items', 'subtotal', 'shipping', 'tax',
                   'total', 'currency', 'email', 'created_at']
+
+    def get_status_history(self, obj):
+        """Each status the order reached, and when. Staff and notes stay private."""
+        steps = [{"status": OrderSnapshot.Status.RECEIVED, "at": obj.created_at}]
+        steps += [{"status": c.to_status, "at": c.created_at} for c in obj.status_changes.all()]
+        return [{"status": s["status"], "at": serializers.DateTimeField().to_representation(s["at"])} for s in steps]
 
     def get_items(self, obj):
         payload = obj.payload if isinstance(obj.payload, dict) else {}

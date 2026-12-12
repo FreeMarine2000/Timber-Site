@@ -25,6 +25,9 @@ const LogConfigurator = dynamic(() => import('@/components/LogConfigurator'), {
 const HERO_IMAGE = "/wood1.png"; 
 const TEXTURE_BANK = ["/wood1.png", "/wood2.png", "/wood3.png", "/wood4.png"];
 
+// Show "Only N left" at or below this many units.
+const LOW_STOCK = 5;
+
 export default function Home() {
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -97,9 +100,13 @@ export default function Home() {
                     <h3 className="text-2xl font-serif text-stone-900 dark:text-white">{featuredProduct.name}</h3>
                     <div className="mt-4 flex items-center justify-between">
                       <p className="text-xl font-bold text-stone-900 dark:text-white">{formatMoney(featuredProduct.price)}</p>
-                      <button onClick={() => addToCart(featuredProduct)} className="text-sm underline underline-offset-4 hover:text-orange-600 dark:text-stone-300 dark:hover:text-orange-500">
-                        Add to Cart
-                      </button>
+                      {featuredProduct.stock > 0 ? (
+                        <button onClick={() => addToCart(featuredProduct)} className="text-sm underline underline-offset-4 hover:text-orange-600 dark:text-stone-300 dark:hover:text-orange-500">
+                          Add to Cart
+                        </button>
+                      ) : (
+                        <span className="text-sm text-stone-500">Out of stock</span>
+                      )}
                     </div>
                   </div>
                 )}
@@ -161,15 +168,18 @@ export default function Home() {
               <div key={product.id} className="group cursor-pointer">
                 <div className="relative aspect-[3/4] bg-stone-100 dark:bg-stone-800 rounded-xl overflow-hidden mb-5 shadow-sm ring-1 ring-black/5 dark:ring-white/10">
                    <Image src={getProductImage(index)} alt={product.name} fill sizes="(max-width: 768px) 100vw, 33vw" className="object-cover group-hover:scale-110 transition duration-700 ease-in-out" />
-                  <button onClick={(e) => { e.stopPropagation(); addToCart(product); }} aria-label={`Add ${product.name} to cart`} className="absolute bottom-4 right-4 bg-white text-black p-3 rounded-full shadow-lg opacity-100 md:opacity-0 md:translate-y-4 md:group-hover:opacity-100 md:group-hover:translate-y-0 focus:opacity-100 focus:translate-y-0 transition-all duration-300 hover:bg-black hover:text-white">
+                  {product.stock > 0 ? <button onClick={(e) => { e.stopPropagation(); addToCart(product); }} aria-label={`Add ${product.name} to cart`} className="absolute bottom-4 right-4 bg-white text-black p-3 rounded-full shadow-lg opacity-100 md:opacity-0 md:translate-y-4 md:group-hover:opacity-100 md:group-hover:translate-y-0 focus:opacity-100 focus:translate-y-0 transition-all duration-300 hover:bg-black hover:text-white">
                     <ShoppingBag className="w-5 h-5" />
-                  </button>
+                  </button> : <span className="absolute bottom-4 right-4 bg-white/90 text-stone-700 text-xs font-semibold px-3 py-2 rounded-full">Out of stock</span>}
                   {index % 3 === 0 && <span className="absolute top-4 left-4 bg-black/50 backdrop-blur text-white text-[10px] font-bold px-2 py-1 rounded">RARE FIND</span>}
                 </div>
                 <div className="space-y-1">
                   <h3 className="text-lg font-bold text-stone-900 dark:text-white group-hover:underline decoration-orange-600 underline-offset-4 decoration-2">{product.name}</h3>
                   <div className="flex justify-between items-center text-sm">
-                    <p className="text-stone-500 dark:text-stone-400 font-medium">{product.wood_type || 'Hardwood'}</p>
+                    <p className="text-stone-500 dark:text-stone-400 font-medium">
+                      {product.wood_type || 'Hardwood'}
+                      {product.stock > 0 && product.stock <= LOW_STOCK && <span className="ml-2 text-orange-700 dark:text-orange-400">Only {product.stock} left</span>}
+                    </p>
                     <p className="text-stone-900 dark:text-white font-bold">{formatMoney(product.price)}</p>
                   </div>
                 </div>

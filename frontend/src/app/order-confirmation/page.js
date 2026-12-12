@@ -7,6 +7,17 @@ import SiteHeader from '@/components/SiteHeader';
 import { useCurrency } from '@/Context/CurrencyContext';
 import { apiErrorMessage, getOrder } from '@/lib/api';
 
+// What the page says for each status (the status emails link here).
+const STATUS_TEXT = {
+  received: { title: 'Order received.', body: 'We will confirm stock and contact you to arrange payment and delivery.' },
+  confirmed: { title: 'Order confirmed.', body: 'We have confirmed stock and will contact you to arrange payment and delivery.' },
+  ready: { title: 'Your order is ready.', body: 'Your timber is cut and ready. We will contact you to arrange delivery or collection.' },
+  completed: { title: 'Order complete.', body: 'Thank you for buying from us.' },
+  cancelled: { title: 'Order cancelled.', body: 'This order has been cancelled and no payment is due. Reply to our email if this is unexpected.' },
+};
+
+const formatWhen = (iso) => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso));
+
 function OrderConfirmationContent() {
   const searchParams = useSearchParams();
   const reference = searchParams.get('ref');
@@ -46,9 +57,12 @@ function OrderConfirmationContent() {
     };
   }, []);
 
-  // 3. Generate confetti only when isMounted is true
+  const statusText = STATUS_TEXT[order?.status] || STATUS_TEXT.received;
+  const cancelled = order?.status === 'cancelled';
+
+  // 3. Generate confetti only when isMounted is true (and not for a cancelled order)
   const confettiPieces = useMemo(() => {
-    if (!isMounted) return [];
+    if (!isMounted || cancelled) return [];
 
     const confettiColors = ['#f97316', '#10b981', '#0ea5e9', '#f59e0b', '#22c55e', '#eab308', '#3b82f6', '#ef4444', '#14b8a6'];
     return Array.from({ length: 80 }, (_, index) => {
@@ -67,7 +81,7 @@ function OrderConfirmationContent() {
       const color = confettiColors[index % confettiColors.length];
       return { left, delay, duration, size, height, color, drift: isLeft ? 1 : -1 };
     });
-  }, [isMounted]);
+  }, [isMounted, cancelled]);
 
   return (
     <div className="min-h-screen bg-[#F9F6F0] dark:bg-stone-950 text-stone-900 dark:text-stone-100 transition-colors duration-500">
@@ -93,7 +107,7 @@ function OrderConfirmationContent() {
         </div>
 
         {/* Animated Checkmark */}
-        <div className="mx-auto mb-10 h-36 w-36 rounded-full bg-emerald-500/15 flex items-center justify-center">
+        <div hidden={cancelled} className="mx-auto mb-10 h-36 w-36 rounded-full bg-emerald-500/15 flex items-center justify-center">
           <div className={`relative h-28 w-28 rounded-full bg-emerald-500 flex items-center justify-center transition-transform duration-700 ${showTick ? 'scale-100' : 'scale-0'}`}>
             <svg
               className={`h-14 w-14 text-white transition-all duration-700 ${showTick ? 'opacity-100 scale-100' : 'opacity-0 scale-75'}`}
@@ -109,11 +123,11 @@ function OrderConfirmationContent() {
           </div>
         </div>
 
-        <h1 className="text-4xl md:text-5xl font-serif mb-4">{reference ? 'Order received.' : 'Thank you.'}</h1>
+        <h1 className="text-4xl md:text-5xl font-serif mb-4">{reference ? statusText.title : 'Thank you.'}</h1>
         <p className="text-stone-600 dark:text-stone-400 mb-6">
-          {order?.email
-            ? <>We emailed a copy to <span className="font-semibold text-stone-900 dark:text-white">{order.email}</span>. We will confirm stock and contact you to arrange payment and delivery.</>
-            : 'We will confirm stock and contact you to arrange payment and delivery.'}
+          {order?.email && (!order.status || order.status === 'received')
+            ? <>We emailed a copy to <span className="font-semibold text-stone-900 dark:text-white">{order.email}</span>. {statusText.body}</>
+            : statusText.body}
         </p>
 
         {order && (
@@ -136,6 +150,19 @@ function OrderConfirmationContent() {
               <div className="flex justify-between"><dt className="text-stone-500">Tax</dt><dd>{formatMoney(order.tax, order.currency)}</dd></div>
               <div className="flex justify-between text-base font-bold pt-1"><dt>Total</dt><dd>{formatMoney(order.total, order.currency)}</dd></div>
             </dl>
+            {order.status_history?.length > 0 && (
+              <>
+                <h2 className="text-lg font-serif mt-6 mb-2">Progress</h2>
+                <ol className="space-y-1 text-sm">
+                  {order.status_history.map((step, i) => (
+                    <li key={i} className="flex justify-between gap-4">
+                      <span className="capitalize">{step.status}</span>
+                      <time dateTime={step.at} className="text-stone-500">{formatWhen(step.at)}</time>
+                    </li>
+                  ))}
+                </ol>
+              </>
+            )}
           </section>
         )}
         {loadError && <p className="mb-8 text-sm text-red-600 dark:text-red-400">{loadError}</p>}
