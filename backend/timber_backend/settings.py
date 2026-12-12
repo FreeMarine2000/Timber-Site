@@ -135,6 +135,11 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticatedOrReadOnly',
     ],
+    # Per-client limits for the endpoints anyone can post to.
+    'DEFAULT_THROTTLE_RATES': {
+        'orders': '20/hour',
+        'quotes': '120/min',
+    },
 }
 
 # Email. Without EMAIL_HOST, messages are printed to the server console.

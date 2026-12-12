@@ -1,22 +1,42 @@
 import json
+import logging
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from urllib import error as urlerror
 from urllib import request as urlrequest
 
 from django.conf import settings
+from django.core.cache import cache
 from django.utils import timezone
-from rest_framework import mixins, permissions, viewsets
+from rest_framework import permissions, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
-from .models import Category, Product, OrderSnapshot, ExchangeRateCache
-from .serializers import CategorySerializer, ProductSerializer, OrderSnapshotSerializer
+
+from .emails import send_order_received_email
+from .models import Category, Product, OrderSnapshot, ExchangeRateCache, WoodSpecies
+from .pricing import PricingError, price_order
+from .serializers import (
+    CategorySerializer,
+    OrderCreateSerializer,
+    OrderDetailSerializer,
+    OrderPublicSerializer,
+    OrderQuoteSerializer,
+    ProductSerializer,
+    WoodSpeciesSerializer,
+)
+
+logger = logging.getLogger(__name__)
 
 TWOPLACES = Decimal("0.01")
 SIXPLACES = Decimal("0.000001")
 WEEKLY_REFRESH = timedelta(days=7)
 FX_PAIR = "USD_INR"
 FX_URL = "https://api.frankfurter.dev/v1/latest?base=USD&symbols=INR"
+# After a failed fetch, do not try the network again for this long.
+FX_RETRY_AFTER = 60 * 60
+FX_FAILED_KEY = "fx_usd_inr_fetch_failed"
 
 
 def get_default_usd_to_inr_rate():
@@ -49,18 +69,21 @@ def get_usd_to_inr_rate(force_refresh=False):
     if not force_refresh and cached and (now - cached.fetched_at) < WEEKLY_REFRESH:
         return Decimal(cached.rate), False, cached.fetched_at
 
-    try:
-        live_rate = fetch_live_usd_to_inr_rate()
-        if cached:
-            cached.rate = live_rate
-            cached.save(update_fields=["rate", "fetched_at"])
-        else:
-            cached = ExchangeRateCache.objects.create(pair=FX_PAIR, rate=live_rate)
-        return live_rate, True, cached.fetched_at
-    except (InvalidOperation, ValueError, urlerror.URLError, TimeoutError):
-        if cached:
-            return Decimal(cached.rate), False, cached.fetched_at
+    if force_refresh or not cache.get(FX_FAILED_KEY):
+        try:
+            live_rate = fetch_live_usd_to_inr_rate()
+            cached, _ = ExchangeRateCache.objects.update_or_create(
+                pair=FX_PAIR, defaults={"rate": live_rate}
+            )
+            return live_rate, True, cached.fetched_at
+        except Exception:
+            # Network errors come in many types (URLError, RemoteDisconnected,
+            # timeouts, bad JSON). Any of them means: use the last known rate.
+            logger.warning("USD/INR rate refresh failed; using the last known rate.", exc_info=True)
+            cache.set(FX_FAILED_KEY, True, FX_RETRY_AFTER)
 
+    if cached:
+        return Decimal(cached.rate), False, cached.fetched_at
     fallback_rate = get_default_usd_to_inr_rate().quantize(SIXPLACES, rounding=ROUND_HALF_UP)
     return fallback_rate, False, None
 
@@ -72,37 +95,6 @@ def get_effective_rate(currency):
     return Decimal("1")
 
 
-def convert_amount(amount, rate):
-    return (Decimal(amount) * rate).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
-
-
-def convert_payload_prices(payload, rate):
-    if not isinstance(payload, dict):
-        return payload
-
-    items = payload.get("items")
-    if not isinstance(items, list):
-        return payload
-
-    converted_items = []
-    for item in items:
-        if not isinstance(item, dict):
-            converted_items.append(item)
-            continue
-
-        converted = item.copy()
-        if "price" in converted:
-            try:
-                converted["price"] = str(convert_amount(converted["price"], rate))
-            except (InvalidOperation, TypeError, ValueError):
-                pass
-        converted_items.append(converted)
-
-    updated_payload = payload.copy()
-    updated_payload["items"] = converted_items
-    return updated_payload
-
-
 def infer_currency_from_request(request):
     country_code = (request.headers.get('X-Country-Code') or '').strip().upper()
     timezone = (request.headers.get('X-Timezone') or '').strip()
@@ -110,7 +102,8 @@ def infer_currency_from_request(request):
 
     if country_code == 'IN':
         return OrderSnapshot.Currency.INR
-    if timezone.startswith('Asia/Kolkata'):
+    # Older browsers still report India's zone under its previous name.
+    if timezone.startswith(('Asia/Kolkata', 'Asia/Calcutta')):
         return OrderSnapshot.Currency.INR
 
     locale_parts = [part.split(';')[0].strip() for part in locale.split(',') if part.strip()]
@@ -141,29 +134,83 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
         return queryset
 
 
-class OrderSnapshotViewSet(mixins.CreateModelMixin, viewsets.GenericViewSet):
-    queryset = OrderSnapshot.objects.none()
-    serializer_class = OrderSnapshotSerializer
+class WoodSpeciesViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = WoodSpecies.objects.filter(is_active=True)
+    serializer_class = WoodSpeciesSerializer
+    lookup_field = 'key'
+    pagination_class = None
+
+
+def price_items_or_400(items, currency):
+    rate = get_effective_rate(currency)
+    try:
+        return price_order(items, rate), rate
+    except PricingError as exc:
+        raise ValidationError({"items": [str(exc)]})
+
+
+class OrderViewSet(viewsets.GenericViewSet):
+    """Orders are priced here from the catalogue; client prices are ignored."""
+
+    queryset = OrderSnapshot.objects.all()
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    lookup_field = 'reference'
+    lookup_value_regex = '[0-9a-fA-F-]{36}'
 
-    def perform_create(self, serializer):
-        currency = infer_currency_from_request(self.request)
-        save_kwargs = {"currency": currency}
+    def get_throttles(self):
+        self.throttle_scope = {'create': 'orders', 'quote': 'quotes'}.get(self.action)
+        return super().get_throttles()
 
-        if currency == OrderSnapshot.Currency.INR:
-            rate = get_effective_rate(currency)
-            data = serializer.validated_data
-            save_kwargs.update(
-                {
-                    "subtotal": convert_amount(data["subtotal"], rate),
-                    "shipping": convert_amount(data["shipping"], rate),
-                    "tax": convert_amount(data["tax"], rate),
-                    "total": convert_amount(data["total"], rate),
-                    "payload": convert_payload_prices(data.get("payload"), rate),
-                }
-            )
+    def create(self, request):
+        serializer = OrderCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        items = data.pop('items')
+        priced, rate = price_items_or_400(items, data['currency'])
 
-        serializer.save(**save_kwargs)
+        order = OrderSnapshot.objects.create(
+            user=request.user if request.user.is_authenticated else None,
+            payload={"items": priced["items"]},
+            subtotal=priced["subtotal"],
+            shipping=priced["shipping"],
+            tax=priced["tax"],
+            total=priced["total"],
+            exchange_rate=rate,
+            **data,
+        )
+        email_sent = send_order_received_email(order)
+        body = OrderDetailSerializer(order).data
+        body["email_sent"] = email_sent
+        return Response(body, status=status.HTTP_201_CREATED)
+
+    def retrieve(self, request, reference=None):
+        order = self.get_object()
+        is_owner = request.user.is_authenticated and order.user_id == request.user.id
+        serializer = OrderDetailSerializer if is_owner else OrderPublicSerializer
+        return Response(serializer(order).data)
+
+    @action(detail=False, methods=['post'])
+    def quote(self, request):
+        """Price a cart without saving it, so the cart page shows server totals."""
+        serializer = OrderQuoteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        currency = serializer.validated_data['currency']
+        priced, rate = price_items_or_400(serializer.validated_data['items'], currency)
+        return Response({
+            "items": priced["items"],
+            "subtotal": str(priced["subtotal"]),
+            "shipping": str(priced["shipping"]),
+            "tax": str(priced["tax"]),
+            "total": str(priced["total"]),
+            "currency": currency,
+            "rate": str(rate),
+        })
+
+    @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
+    def mine(self, request):
+        orders = OrderSnapshot.objects.filter(user=request.user)[:100]
+        return Response(OrderDetailSerializer(orders, many=True).data)
 
 
 class LocationCurrencyView(APIView):
