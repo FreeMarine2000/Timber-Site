@@ -39,3 +39,29 @@ def send_order_received_email(order):
     except Exception:
         logger.exception("Could not send order email for %s", order.reference)
         return False
+
+
+def send_account_email(user, subject, template, link, **extra):
+    """Email an account holder a link (password reset, email verification).
+
+    Never raises; returns True when the message was handed to the mail backend.
+    """
+    context = {
+        "name": user.first_name or user.email,
+        "site_name": settings.SITE_NAME,
+        "link": link,
+        **extra,
+    }
+    try:
+        message = EmailMultiAlternatives(
+            subject=f"{settings.SITE_NAME}: {subject}",
+            body=render_to_string(f"emails/{template}.txt", context),
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            to=[user.email],
+        )
+        message.attach_alternative(render_to_string(f"emails/{template}.html", context), "text/html")
+        message.send()
+        return True
+    except Exception:
+        logger.exception("Could not send %s email to user %s", template, user.pk)
+        return False

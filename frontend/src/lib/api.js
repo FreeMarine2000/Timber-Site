@@ -142,6 +142,16 @@ export const getSession = async () => {
   return response.data;
 };
 
+export const requestPasswordReset = async (email) => {
+  const response = await api.post('/auth/password-reset/', { email });
+  return response.data;
+};
+
+export const confirmPasswordReset = async ({ uid, token, password }) => {
+  const response = await api.post('/auth/password-reset/confirm/', { uid, token, password });
+  return response.data;
+};
+
 // --- Currency ---
 export const getLocationCurrency = async (location = {}) => {
   const headers = {};

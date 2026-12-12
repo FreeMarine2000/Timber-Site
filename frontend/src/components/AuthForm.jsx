@@ -83,6 +83,11 @@ export default function AuthForm({ mode }) {
             maxLength: 128,
           })}
           {isSignup && <p className="text-xs text-stone-500">At least 8 characters, not only numbers, and not a common password.</p>}
+          {!isSignup && (
+            <p className="text-sm">
+              <Link href="/forgot-password" className="text-stone-600 dark:text-stone-400 underline underline-offset-2">Forgot your password?</Link>
+            </p>
+          )}
           {formError && <p className="text-sm text-red-600 dark:text-red-400" role="alert">{formError}</p>}
           <button type="submit" disabled={submitting} className={`${primaryButton} w-full`}>
             {submitting ? 'Please wait…' : isSignup ? 'Create account' : 'Sign in'}

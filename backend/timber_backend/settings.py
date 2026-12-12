@@ -211,6 +211,8 @@ ORDER_NOTIFY_EMAIL = config("ORDER_NOTIFY_EMAIL", default="")
 SITE_NAME = config("SITE_NAME", default="TimberCraft")
 # Used for links in emails.
 FRONTEND_URL = config("FRONTEND_URL", default="http://localhost:3000").rstrip("/")
+# How long a password-reset link stays valid, in seconds (default 3 hours).
+PASSWORD_RESET_TIMEOUT = config("PASSWORD_RESET_TIMEOUT", default=60 * 60 * 3, cast=int)
 
 # --- Production security ----------------------------------------------------
 

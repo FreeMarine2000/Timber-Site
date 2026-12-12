@@ -145,3 +145,18 @@ class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ['id', 'name', 'email']
+
+
+class PasswordResetRequestSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=150)
+
+
+class EmailLinkSerializer(serializers.Serializer):
+    """The two parts of an emailed link: who (uid) and proof (token)."""
+
+    uid = serializers.CharField(max_length=64)
+    token = serializers.CharField(max_length=128)
+
+
+class PasswordResetConfirmSerializer(EmailLinkSerializer):
+    password = serializers.CharField(write_only=True, max_length=128)

@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import timedelta
@@ -360,6 +361,67 @@ class AccountTests(BaseCase):
         self.assertEqual(self.client.get("/api/orders/mine/").status_code, 403)
         user_a.delete()
         self.assertEqual(OrderSnapshot.objects.count(), 2)  # orders outlive accounts
+
+
+def link_params(message):
+    """uid and token from the link in an account email."""
+    match = re.search(r"\?uid=([\w-]+)&token=([\w-]+)", message.body)
+    return {"uid": match.group(1), "token": match.group(2)}
+
+
+class PasswordResetTests(BaseCase):
+    def setUp(self):
+        super().setUp()
+        self.user = get_user_model().objects.create_user(
+            username="asha@example.com", email="asha@example.com",
+            password="sawdust-and-glue-42", first_name="Asha",
+        )
+
+    def request_reset(self, email):
+        return self.client.post("/api/auth/password-reset/", {"email": email}, format="json")
+
+    def confirm(self, password="planed-and-sanded-7", **link):
+        return self.client.post("/api/auth/password-reset/confirm/", {**link, "password": password}, format="json")
+
+    def can_login(self, password):
+        return self.client.post(
+            "/api/auth/login/", {"email": "asha@example.com", "password": password}, format="json",
+        ).status_code == 200
+
+    def test_reset_by_emailed_link(self):
+        known, unknown = self.request_reset("Asha@Example.com"), self.request_reset("nobody@example.com")
+        self.assertEqual((known.status_code, known.data), (unknown.status_code, unknown.data))  # no account probing
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("http://localhost:3000/reset-password?uid=", mail.outbox[0].body)
+        link = link_params(mail.outbox[0])
+
+        self.assertEqual(self.confirm(password="123", **link).status_code, 400)  # still validated
+        self.assertEqual(self.confirm(**link).status_code, 200)
+        self.assertTrue(self.can_login("planed-and-sanded-7"))
+        self.assertFalse(self.can_login("sawdust-and-glue-42"))
+        self.assertEqual(self.confirm(password="another-new-one-9", **link).status_code, 400)  # used once
+
+    def test_reset_ends_other_sessions(self):
+        other_device = APIClient()
+        other_device.force_login(self.user)
+        self.request_reset("asha@example.com")
+        self.assertEqual(self.confirm(**link_params(mail.outbox[0])).status_code, 200)
+        self.assertIsNone(other_device.get("/api/auth/me/").data["user"])
+
+    def test_bad_links_are_refused(self):
+        self.request_reset("asha@example.com")
+        link = link_params(mail.outbox[0])
+        self.assertEqual(self.confirm(uid=link["uid"], token="nope-123").status_code, 400)
+        self.assertEqual(self.confirm(uid="bm9wZQ", token=link["token"]).status_code, 400)
+        with mock.patch("django.contrib.auth.tokens.PasswordResetTokenGenerator._now",
+                        return_value=timezone.now().replace(tzinfo=None) + timedelta(hours=4)):
+            self.assertEqual(self.confirm(**link).status_code, 400)  # expired after 3 h
+
+    def test_inactive_accounts_get_no_email(self):
+        self.user.is_active = False
+        self.user.save()
+        self.assertEqual(self.request_reset("asha@example.com").status_code, 200)
+        self.assertEqual(mail.outbox, [])
 
 
 class CurrencyTests(BaseCase):

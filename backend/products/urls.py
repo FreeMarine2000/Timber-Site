@@ -7,7 +7,15 @@ from .views import (
     ProductViewSet,
     WoodSpeciesViewSet,
 )
-from .auth_views import CsrfView, LoginView, LogoutView, MeView, RegisterView
+from .auth_views import (
+    CsrfView,
+    LoginView,
+    LogoutView,
+    MeView,
+    PasswordResetConfirmView,
+    PasswordResetRequestView,
+    RegisterView,
+)
 
 router = DefaultRouter()
 router.register(r'categories', CategoryViewSet)
@@ -22,5 +30,7 @@ urlpatterns = [
     path('auth/login/', LoginView.as_view(), name='auth-login'),
     path('auth/logout/', LogoutView.as_view(), name='auth-logout'),
     path('auth/me/', MeView.as_view(), name='auth-me'),
+    path('auth/password-reset/', PasswordResetRequestView.as_view(), name='auth-password-reset'),
+    path('auth/password-reset/confirm/', PasswordResetConfirmView.as_view(), name='auth-password-reset-confirm'),
     path('', include(router.urls)),
 ]
