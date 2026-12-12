@@ -1,3 +1,296 @@
-from django.test import TestCase
+from decimal import Decimal
+from unittest import mock
 
-# Create your tests here.
+from django.contrib.auth import get_user_model
+from django.core import mail
+from django.core.cache import cache
+from django.test import override_settings
+from rest_framework.test import APITestCase
+
+from . import views
+from .models import Category, ExchangeRateCache, OrderSnapshot, Product, WoodSpecies
+from .pricing import (
+    PricingError,
+    board_feet_log,
+    board_feet_log_piece,
+    board_feet_polygon,
+    board_feet_rect,
+    price_order,
+)
+
+CUSTOMER = {
+    "customer_name": "Asha Rao",
+    "email": "asha@example.com",
+    "address_line1": "12 Mill Road",
+    "city": "Pune",
+    "postal_code": "411001",
+    "country": "India",
+}
+
+
+@override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
+class BaseCase(APITestCase):
+    def setUp(self):
+        cache.clear()  # throttle counters and the FX back-off flag live here
+        category = Category.objects.create(name="Planks", slug="planks")
+        self.oak = Product.objects.create(
+            name="Oak Planks", slug="oak-planks", category=category,
+            wood_type="hardwood", description="x", price=Decimal("125.00"), stock=5,
+        )
+        self.odd = Product.objects.create(
+            name="Odd Price", slug="odd", category=category,
+            wood_type="softwood", description="x", price=Decimal("33.30"), stock=5,
+        )
+        self.walnut = WoodSpecies.objects.get(key="walnut")  # seeded: $15.00 / bf
+
+    def order(self, items, currency="USD", **extra):
+        body = {"items": items, "currency": currency, **CUSTOMER, **extra}
+        return self.client.post("/api/orders/", body, format="json")
+
+
+class BoardFeetTests(BaseCase):
+    def test_rect(self):
+        self.assertEqual(board_feet_rect(8, 6, 1), Decimal(4))
+
+    def test_polygon_matches_rect(self):
+        # 6 in wide, 96 in long, 1 in thick is the same 4 board feet.
+        points = [(Decimal(0), Decimal(0)), (Decimal(6), Decimal(0)),
+                  (Decimal(6), Decimal(96)), (Decimal(0), Decimal(96))]
+        self.assertEqual(board_feet_polygon(points, 1), Decimal(4))
+
+    def test_log(self):
+        # 12 in diameter, 4 ft long: pi * 36 * 48 / 144 = 37.699 bf
+        self.assertAlmostEqual(float(board_feet_log(4, 12)), 37.699, places=3)
+
+
+    def test_uncut_log_piece_equals_cylinder(self):
+        points = [(Decimal(0), Decimal(0)), (Decimal(12), Decimal(0)),
+                  (Decimal(12), Decimal(48)), (Decimal(0), Decimal(48))]
+        self.assertAlmostEqual(float(board_feet_log_piece(points, 12)), float(board_feet_log(4, 12)), places=6)
+
+
+class PricingTests(BaseCase):
+    def test_totals_add_up_and_tax_is_to_the_cent(self):
+        priced = price_order([{"product_id": self.oak.id, "quantity": 1}])
+        self.assertEqual(priced["subtotal"], Decimal("125.00"))
+        self.assertEqual(priced["tax"], Decimal("8.75"))
+        self.assertEqual(priced["total"], Decimal("151.75"))
+
+    def test_custom_line_uses_species_rate(self):
+        priced = price_order([{
+            "kind": "custom", "species": "walnut", "quantity": 2,
+            "pieces": [{"shape": "rect", "length_ft": 8, "width_in": 6, "thickness_in": 1, "quantity": 3}],
+        }])
+        line = priced["items"][0]
+        self.assertEqual(line["board_feet"], "12.000")
+        self.assertEqual(line["unit_price"], "180.00")  # 12 bf * $15
+        self.assertEqual(priced["subtotal"], Decimal("360.00"))
+
+    def test_waste_allowance(self):
+        priced = price_order([{
+            "kind": "custom", "species": "walnut", "waste_percent": 10,
+            "pieces": [{"shape": "rect", "length_ft": 10, "width_in": 12, "thickness_in": 1}],
+        }])
+        self.assertEqual(priced["items"][0]["board_feet"], "11.000")
+
+    def test_cutting_a_board_does_not_change_its_price(self):
+        whole = [{"shape": "polygon", "thickness_in": 2,
+                  "points": [[0, 0], [24, 0], [24, 48], [0, 48]]}]
+        halves = [
+            {"shape": "polygon", "thickness_in": 2, "points": [[0, 0], [24, 0], [24, 20], [0, 30]]},
+            {"shape": "polygon", "thickness_in": 2, "points": [[0, 30], [24, 20], [24, 48], [0, 48]]},
+        ]
+        a = price_order([{"kind": "custom", "species": "walnut", "pieces": whole}])
+        b = price_order([{"kind": "custom", "species": "walnut", "pieces": halves}])
+        self.assertEqual(a["subtotal"], b["subtotal"])
+
+    def test_converted_parts_add_up(self):
+        priced = price_order([{"product_id": self.odd.id, "quantity": 3}], Decimal("90.951234"))
+        self.assertEqual(priced["total"], priced["subtotal"] + priced["shipping"] + priced["tax"])
+        self.assertEqual(priced["subtotal"], Decimal(priced["items"][0]["line_total"]))
+
+    def test_rejects_bad_input(self):
+        bad = [
+            [],
+            [{"product_id": 999999}],
+            [{"product_id": self.oak.id, "quantity": 0}],
+            [{"product_id": self.oak.id, "quantity": -3}],
+            [{"product_id": self.oak.id, "quantity": 1.5}],
+            [{"product_id": "1"}],
+            [{"kind": "custom", "species": "unobtainium", "pieces": [{"length_ft": 1, "width_in": 1, "thickness_in": 1}]}],
+            [{"kind": "custom", "species": "walnut", "pieces": []}],
+            [{"kind": "custom", "species": "walnut", "pieces": [{"length_ft": -1, "width_in": 1, "thickness_in": 1}]}],
+            [{"kind": "custom", "species": "walnut", "pieces": [{"length_ft": 1000, "width_in": 1, "thickness_in": 1}]}],
+            [{"kind": "custom", "species": "walnut", "pieces": [{"length_ft": "NaN", "width_in": 1, "thickness_in": 1}]}],
+            [{"kind": "custom", "species": "walnut", "pieces": [{"shape": "polygon", "thickness_in": 1, "points": [[0, 0], [1, 1]]}]}],
+            [{"kind": "mystery"}],
+        ]
+        for items in bad:
+            with self.subTest(items=items), self.assertRaises(PricingError):
+                price_order(items)
+
+
+class OrderApiTests(BaseCase):
+    def test_client_prices_are_ignored(self):
+        response = self.order(
+            [{"product_id": self.oak.id, "quantity": 2, "price": "0.01", "unit_price": "0.01"}],
+            subtotal="-5", total="0", tax="0", shipping="0",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        order = OrderSnapshot.objects.get(reference=response.data["reference"])
+        self.assertEqual(order.subtotal, Decimal("250.00"))
+        self.assertEqual(order.total, Decimal("250.00") + Decimal("18.00") + Decimal("17.50"))
+        self.assertEqual(order.status, "received")
+        self.assertEqual(order.email, "asha@example.com")
+
+    def test_fractional_prices_are_accepted(self):
+        response = self.order([{"product_id": self.odd.id, "quantity": 3}])
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["subtotal"], "99.90")
+
+    def test_order_uses_the_currency_the_customer_saw(self):
+        ExchangeRateCache.objects.create(pair="USD_INR", rate=Decimal("90"))
+        # Headers say India, but the customer was shown USD.
+        response = self.client.post(
+            "/api/orders/",
+            {"items": [{"product_id": self.oak.id}], "currency": "USD", **CUSTOMER},
+            format="json", HTTP_X_COUNTRY_CODE="IN",
+        )
+        self.assertEqual(response.data["currency"], "USD")
+        self.assertEqual(response.data["subtotal"], "125.00")
+
+        response = self.order([{"product_id": self.oak.id}], currency="INR")
+        self.assertEqual(response.data["currency"], "INR")
+        self.assertEqual(response.data["subtotal"], "11250.00")
+        order = OrderSnapshot.objects.get(reference=response.data["reference"])
+        self.assertEqual(order.exchange_rate, Decimal("90"))
+
+    def test_invalid_orders_are_rejected(self):
+        self.assertEqual(self.order([]).status_code, 400)
+        self.assertEqual(self.order([{"product_id": 424242}]).status_code, 400)
+        self.assertEqual(self.order([{"product_id": self.oak.id}], currency="EUR").status_code, 400)
+        self.assertEqual(self.order([{"product_id": self.oak.id}], email="nope").status_code, 400)
+        self.assertEqual(self.order([{"product_id": self.oak.id}] * 51).status_code, 400)
+        self.assertEqual(OrderSnapshot.objects.count(), 0)
+
+    def test_quote_matches_order(self):
+        items = [{"product_id": self.oak.id, "quantity": 2}]
+        quote = self.client.post("/api/orders/quote/", {"items": items, "currency": "USD"}, format="json")
+        self.assertEqual(quote.status_code, 200, quote.data)
+        self.assertEqual(quote.data["total"], self.order(items).data["total"])
+        self.assertEqual(OrderSnapshot.objects.count(), 1)
+
+    def test_one_email_per_order(self):
+        with self.settings(ORDER_NOTIFY_EMAIL="shop@example.com"):
+            response = self.order([{"product_id": self.oak.id}])
+        self.assertTrue(response.data["email_sent"])
+        self.assertEqual(len(mail.outbox), 1)
+        message = mail.outbox[0]
+        self.assertEqual(message.to, ["asha@example.com"])
+        self.assertEqual(message.bcc, ["shop@example.com"])
+        self.assertIn(response.data["reference"], message.body)
+        self.assertIn("Oak Planks", message.body)
+        self.assertIn("151.75", message.body)
+        self.assertEqual(message.alternatives[0][1], "text/html")
+
+    def test_mail_failure_does_not_lose_the_order(self):
+        with mock.patch("products.emails.EmailMultiAlternatives.send", side_effect=OSError("smtp down")):
+            with self.assertLogs("products.emails", level="ERROR"):
+                response = self.order([{"product_id": self.oak.id}])
+        self.assertEqual(response.status_code, 201)
+        self.assertFalse(response.data["email_sent"])
+        self.assertEqual(OrderSnapshot.objects.count(), 1)
+
+    def test_public_lookup_hides_address(self):
+        reference = self.order([{"product_id": self.oak.id}], phone="12345").data["reference"]
+        response = self.client.get(f"/api/orders/{reference}/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["total"], "151.75")
+        self.assertNotIn("address_line1", response.data)
+        self.assertNotIn("phone", response.data)
+        self.assertEqual(self.client.get("/api/orders/").status_code, 405)
+
+    def test_order_creation_is_rate_limited(self):
+        codes = [self.order([{"product_id": self.oak.id}]).status_code for _ in range(21)]
+        self.assertEqual(codes[:20], [201] * 20)
+        self.assertEqual(codes[20], 429)
+
+
+class AccountTests(BaseCase):
+    def register(self, email="asha@example.com", password="sawdust-and-glue-42"):
+        return self.client.post(
+            "/api/auth/register/",
+            {"name": "Asha", "email": email, "password": password}, format="json",
+        )
+
+    def test_register_login_me_logout(self):
+        response = self.register()
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["user"]["email"], "asha@example.com")
+
+        self.assertEqual(self.register(email="ASHA@example.com").status_code, 400)  # duplicate
+        self.assertEqual(self.register(email="b@example.com", password="123").status_code, 400)  # weak
+
+        bad = self.client.post("/api/auth/login/", {"email": "asha@example.com", "password": "wrong"}, format="json")
+        self.assertEqual(bad.status_code, 400)
+        login = self.client.post(
+            "/api/auth/login/", {"email": "Asha@Example.com", "password": "sawdust-and-glue-42"}, format="json",
+        )
+        self.assertEqual(login.status_code, 200, login.data)
+
+        self.assertEqual(self.client.get("/api/auth/me/").status_code, 401)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {login.data['token']}")
+        self.assertEqual(self.client.get("/api/auth/me/").data["name"], "Asha")
+        self.assertEqual(self.client.post("/api/auth/logout/").status_code, 204)
+        self.assertEqual(self.client.get("/api/auth/me/").status_code, 401)
+
+    def test_order_history_is_private_to_each_account(self):
+        token_a = self.register("a@example.com").data["token"]
+        token_b = self.register("b@example.com").data["token"]
+
+        self.order([{"product_id": self.oak.id}])  # guest order
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token_a}")
+        mine = self.order([{"product_id": self.oak.id, "quantity": 2}]).data["reference"]
+
+        history = self.client.get("/api/orders/mine/")
+        self.assertEqual([o["reference"] for o in history.data], [mine])
+        self.assertIn("address_line1", self.client.get(f"/api/orders/{mine}/").data)
+
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token_b}")
+        self.assertEqual(self.client.get("/api/orders/mine/").data, [])
+        self.assertNotIn("address_line1", self.client.get(f"/api/orders/{mine}/").data)
+
+        self.client.credentials()
+        self.assertEqual(self.client.get("/api/orders/mine/").status_code, 401)
+        get_user_model().objects.get(username="a@example.com").delete()
+        self.assertEqual(OrderSnapshot.objects.count(), 2)  # orders outlive accounts
+
+
+class CurrencyTests(BaseCase):
+    def test_species_endpoint(self):
+        response = self.client.get("/api/species/")
+        self.assertEqual(len(response.data), 10)
+        self.assertIn("grain", response.data[0])
+
+    def test_india_detection_accepts_both_zone_names(self):
+        ExchangeRateCache.objects.create(pair="USD_INR", rate=Decimal("90"))
+        for zone in ("Asia/Kolkata", "Asia/Calcutta"):
+            response = self.client.get("/api/location/currency/", HTTP_X_TIMEZONE=zone)
+            self.assertEqual(response.data["currency"], "INR")
+        response = self.client.get("/api/location/currency/", HTTP_X_TIMEZONE="Europe/Paris")
+        self.assertEqual(response.data["currency"], "USD")
+
+    def test_failed_refresh_falls_back_and_backs_off(self):
+        with mock.patch.object(views, "fetch_live_usd_to_inr_rate", side_effect=ConnectionResetError) as fetch:
+            with self.assertLogs("products.views", level="WARNING"):
+                rate, refreshed, _ = views.get_usd_to_inr_rate()
+            self.assertEqual(rate, Decimal("83.000000"))
+            self.assertFalse(refreshed)
+            views.get_usd_to_inr_rate()
+            self.assertEqual(fetch.call_count, 1)  # second call did not hit the network
+
+    def test_successful_refresh_is_cached(self):
+        with mock.patch.object(views, "fetch_live_usd_to_inr_rate", return_value=Decimal("91.5")) as fetch:
+            self.assertEqual(views.get_usd_to_inr_rate()[0], Decimal("91.5"))
+            self.assertEqual(views.get_usd_to_inr_rate()[0], Decimal("91.5"))
+            self.assertEqual(fetch.call_count, 1)
