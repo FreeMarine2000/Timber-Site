@@ -76,7 +76,8 @@ STATUS_MESSAGES = {
     "completed": ("Your order is complete",
                   "your order is complete. Thank you for buying from us."),
     "cancelled": ("Your order has been cancelled",
-                  "your order has been cancelled. No payment is due. Reply to this email if this is unexpected."),
+                  "your order has been cancelled. If you have already paid, we will arrange a refund. "
+                  "Reply to this email if this is unexpected."),
 }
 
 

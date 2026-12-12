@@ -806,6 +806,38 @@ class StockTests(BaseCase):
         self.assertEqual(self.order([{"product_id": self.oak.id, "quantity": 5}]).status_code, 403)
         self.assertEqual(self.stock(self.oak), 5)
 
+    def test_admin_save_keeps_orders_placed_meanwhile(self):
+        staff = get_user_model().objects.create_superuser(
+            username="staff@example.com", email="staff@example.com", password="sawdust-and-glue-42",
+        )
+        self.client.force_login(staff)
+        url = f"/admin/products/product/{self.oak.pk}/change/"
+        page = self.client.get(url)  # shows stock 5
+        self.assertNotContains(page, 'name="stock"')  # read-only once the product exists
+        self.client.logout()
+        self.assertEqual(self.order([{"product_id": self.oak.id, "quantity": 3}]).status_code, 201)  # now 2
+
+        self.client.force_login(staff)
+        form = {
+            "name": "Oak Planks", "slug": "oak-planks", "category": self.oak.category_id,
+            "wood_type": "hardwood", "description": "Now with a better description", "price": "125.00",
+            "unit": "per board foot", "stock_change": "0",
+        }
+        self.assertEqual(self.client.post(url, form).status_code, 302)
+        self.oak.refresh_from_db()
+        self.assertEqual((self.oak.stock, self.oak.description), (2, "Now with a better description"))
+
+        self.assertEqual(self.client.post(url, {**form, "stock_change": "10"}).status_code, 302)
+        self.assertEqual(self.stock(self.oak), 12)
+        refused = self.client.post(url, {**form, "stock_change": "-13"})
+        self.assertEqual(refused.status_code, 200)  # form error, nothing saved
+        self.assertContains(refused, "Only 12 in stock")
+        self.assertEqual(self.stock(self.oak), 12)
+
+        added = self.client.post("/admin/products/product/add/", {**form, "name": "Ash", "slug": "ash", "stock": "7"})
+        self.assertEqual(added.status_code, 302)
+        self.assertEqual(Product.objects.get(slug="ash").stock, 7)  # starting stock is set on the add form
+
     def test_stock_cannot_go_negative(self):
         from django.db import IntegrityError, transaction
         with self.assertRaises(IntegrityError), transaction.atomic():

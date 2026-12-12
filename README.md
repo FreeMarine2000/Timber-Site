@@ -99,8 +99,11 @@ example a daily Render cron job).
   takes stock for its products, all or nothing; if any product is short, the order is
   refused and the cart shows how many are left. Cancelling gives the stock back; completing
   keeps it taken. Custom cuts and logs are cut to order and have no stock. Orders placed
-  before stock tracking hold no stock, so cancelling them returns none. Restock by editing
-  the product's stock in the admin.
+  before stock tracking hold no stock, so cancelling them returns none.
+- **Restocking.** A new product's starting stock is set when it is added in the admin.
+  After that, the product page shows stock read-only and has a *Change stock by* field:
+  enter `20` after a delivery or `-2` for damaged boards. The change is applied to the stock
+  as it is when you save, so orders placed while the page was open are kept.
 
 ## Accounts and sign-in
 

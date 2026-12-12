@@ -1,4 +1,6 @@
+from django import forms
 from django.contrib import admin, messages
+from django.db.models import F
 from .models import (
     AccountProfile,
     Category,
@@ -17,12 +19,58 @@ class CategoryAdmin(admin.ModelAdmin):
     list_display = ['name', 'slug', 'created_at']
     prepopulated_fields = {'slug': ('name',)}
 
+class ProductAdminForm(forms.ModelForm):
+    stock_change = forms.IntegerField(
+        required=False, initial=0, label="Change stock by",
+        help_text="Units to add (e.g. 20 after a delivery) or remove (e.g. -2 for damaged boards). "
+                  "Applied to the stock as it is when you save, so orders placed meanwhile are kept.",
+    )
+
+    class Meta:
+        model = Product
+        fields = '__all__'
+
+    def clean_stock_change(self):
+        change = self.cleaned_data.get('stock_change') or 0
+        if self.instance.pk and change < 0:
+            current = Product.objects.filter(pk=self.instance.pk).values_list('stock', flat=True).first() or 0
+            if current + change < 0:
+                raise forms.ValidationError(f"Only {current} in stock; cannot remove {-change}.")
+        return change
+
+
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
+    """Stock is set when a product is created; after that it only moves by a
+    relative change. Saving the form never writes back the stock it showed,
+    which orders may have reduced since the page was opened."""
+
+    form = ProductAdminForm
     list_display = ['name', 'category', 'wood_type', 'price', 'stock', 'is_featured']
     list_filter = ['category', 'wood_type', 'is_featured']
     prepopulated_fields = {'slug': ('name',)}
     search_fields = ['name', 'description']
+
+    def get_readonly_fields(self, request, obj=None):
+        return ['stock'] if obj else []
+
+    def get_fields(self, request, obj=None):
+        fields = super().get_fields(request, obj)
+        return fields if obj else [f for f in fields if f != 'stock_change']
+
+    def save_model(self, request, obj, form, change):
+        if not change:
+            return super().save_model(request, obj, form, change)
+        model_fields = {f.name for f in Product._meta.concrete_fields}
+        changed = [name for name in form.changed_data if name in model_fields and name != 'stock']
+        if changed:
+            obj.save(update_fields=[*changed, 'updated_at'])  # never `stock`
+        delta = form.cleaned_data.get('stock_change') or 0
+        if delta:
+            moved = Product.objects.filter(pk=obj.pk, stock__gte=-delta).update(stock=F('stock') + delta)
+            if not moved:
+                self.message_user(request, "Stock was not changed: not enough left to remove.", messages.ERROR)
+        obj.refresh_from_db(fields=['stock'])
 
 
 @admin.register(WoodSpecies)
