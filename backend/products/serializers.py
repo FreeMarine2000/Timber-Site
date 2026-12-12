@@ -4,6 +4,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from .models import Category, Product, OrderSnapshot, WoodSpecies
+from .money import Money, line_to_wire
 from .pricing import MAX_LINES
 
 User = get_user_model()
@@ -15,8 +16,24 @@ class CategorySerializer(serializers.ModelSerializer):
         fields = ['id', 'name', 'slug', 'description']
 
 
+class DisplayPriceField(serializers.Field):
+    """A USD catalogue price shown as Money in the visitor's currency.
+
+    The view puts `display_rate` (an fx.RateInfo) in the serializer context.
+    """
+
+    def __init__(self, **kwargs):
+        kwargs["read_only"] = True
+        super().__init__(**kwargs)
+
+    def to_representation(self, value):
+        rate = self.context["display_rate"]
+        return Money(value, "USD").convert(rate.currency, rate.rate).as_json()
+
+
 class ProductSerializer(serializers.ModelSerializer):
     category_name = serializers.CharField(source='category.name', read_only=True)
+    price = DisplayPriceField()
 
     class Meta:
         model = Product
@@ -26,6 +43,8 @@ class ProductSerializer(serializers.ModelSerializer):
 
 
 class WoodSpeciesSerializer(serializers.ModelSerializer):
+    price_per_board_foot = DisplayPriceField()
+
     class Meta:
         model = WoodSpecies
         fields = ['key', 'name', 'price_per_board_foot', 'color', 'roughness', 'grain']
@@ -68,7 +87,13 @@ class OrderPublicSerializer(serializers.ModelSerializer):
 
     def get_items(self, obj):
         payload = obj.payload if isinstance(obj.payload, dict) else {}
-        return payload.get('items', [])
+        return [line_to_wire(line, obj.currency) for line in payload.get('items', [])]
+
+    def to_representation(self, obj):
+        data = super().to_representation(obj)
+        for key in ('subtotal', 'shipping', 'tax', 'total'):
+            data[key] = Money(getattr(obj, key), obj.currency).as_json()
+        return data
 
 
 class OrderDetailSerializer(OrderPublicSerializer):

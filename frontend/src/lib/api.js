@@ -77,8 +77,9 @@ export const getCategories = async () => {
   return response.data;
 };
 
-export const getSpecies = async () => {
-  const response = await api.get('/species/');
+// Catalogue prices come back as Money in `currency` (converted by the server).
+export const getSpecies = async (currency = 'USD') => {
+  const response = await api.get('/species/', { params: { currency } });
   return response.data;
 };
 

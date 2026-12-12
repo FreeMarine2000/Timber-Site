@@ -11,6 +11,7 @@ import { useTheme } from '@/components/Providers';
 import { useCart } from '@/Context/CartContext';
 import { useCurrency } from '@/Context/CurrencyContext';
 import { useSpecies } from '@/lib/species';
+import { quotedLineLabel, useQuote } from '@/lib/useQuote';
 import { getWoodSwatch, getWoodTexture } from '@/lib/woodGrain';
 import { encodeConfig, decodeConfig } from '@/lib/shareConfig';
 import {
@@ -20,7 +21,6 @@ import {
   plankBoardFeet,
   plankDimensions,
   plankToPiece,
-  priceForBoardFeet,
   roundBoardFeet,
   FT_PER_UNIT_LENGTH,
   IN_PER_UNIT_THICKNESS,
@@ -473,7 +473,7 @@ export default function LogConfigurator() {
 
   const { darkMode } = useTheme();
   const { addCustomToCart } = useCart();
-  const { formatCurrency } = useCurrency();
+  const { currency, status: currencyStatus, formatMoney } = useCurrency();
   const speciesList = useSpecies();
   const species = speciesList.find((s) => s.key === activeWoodType)
     || speciesList.find((s) => s.key === DEFAULT_SPECIES)
@@ -502,10 +502,16 @@ export default function LogConfigurator() {
     document.getElementById('sawmill')?.scrollIntoView({ block: 'start' });
   }, [shared]);
 
-  // Live price: board feet of every piece x the species rate. Cutting a piece
-  // keeps the same wood, so the price no longer changes when you cut.
+  // Board feet are measured here for display; the price is asked from the
+  // server for exactly the design the cart would send. Cutting a piece keeps
+  // the same wood, so the price does not change when you cut.
   const totalBoardFeet = useMemo(() => roundBoardFeet(planks.reduce((sum, p) => sum + plankBoardFeet(p), 0)), [planks]);
-  const priceUsd = priceForBoardFeet(totalBoardFeet, species.rate);
+  const customItem = useMemo(() => (planks.length ? {
+    species: species.key, source: 'configurator', label: 'Sawmill design', pieces: planks.map(plankToPiece),
+  } : null), [planks, species.key]);
+  const quoteItems = useMemo(() => (customItem ? [{ kind: 'custom', quantity: 1, ...customItem }] : []), [customItem]);
+  const priced = useQuote(quoteItems, currency, { enabled: currencyStatus !== 'loading' });
+  const pricedLine = (priced.quote || priced.lastQuote)?.items?.[0];
 
   const activePlank = selectedId ? planks.find((p) => p.id === selectedId) : planks[0];
 
@@ -611,12 +617,11 @@ export default function LogConfigurator() {
   };
 
   const addToCart = () => {
-    const pieces = planks.map(plankToPiece);
+    if (!customItem) return;
     const lineId = addCustomToCart({
       name: `Sawmill design (${species.name})`,
       summary: `${planks.length} piece${planks.length === 1 ? '' : 's'} · ${totalBoardFeet.toFixed(2)} board ft`,
-      estimate: priceUsd,
-      custom: { species: species.key, source: 'configurator', label: 'Sawmill design', pieces },
+      custom: customItem,
     });
     setAddedLineId(lineId);
     later(() => setAddedLineId(null), 4000);
@@ -803,7 +808,7 @@ export default function LogConfigurator() {
                   key={info.key}
                   role="radio"
                   aria-checked={species.key === info.key}
-                  title={`${info.name}: ${formatCurrency(info.rate)} per board foot`}
+                  title={info.price ? `${info.name}: ${formatMoney(info.price)} per board foot` : info.name}
                   aria-label={info.name}
                   onClick={() => setActiveWoodType(info.key)}
                   className={`aspect-square rounded-lg border-2 bg-cover bg-center transition-all ${species.key === info.key ? 'border-orange-500 scale-110 shadow-md' : 'border-transparent hover:scale-105'}`}
@@ -813,7 +818,7 @@ export default function LogConfigurator() {
             </div>
             <div className="mt-3 flex justify-between text-sm">
               <span className="font-semibold">{species.name}</span>
-              <span className="text-stone-500">{formatCurrency(species.rate)} / board ft</span>
+              <span className="text-stone-500">{species.price ? `${formatMoney(species.price)} / board ft` : 'Loading price…'}</span>
             </div>
           </div>
 
@@ -919,11 +924,12 @@ export default function LogConfigurator() {
         <div className={`p-6 border-t flex-shrink-0 ${darkMode ? 'border-stone-700 bg-stone-900' : 'border-stone-100 bg-white'}`}>
           <div className="flex justify-between items-end gap-4 mb-1">
             <span className="text-stone-500 text-sm">Price ({species.name})</span>
-            <span className="text-4xl font-serif" aria-live="polite">{formatCurrency(priceUsd)}</span>
+            <span className={`text-4xl font-serif ${priced.status === 'loading' ? 'opacity-60' : ''}`} aria-live="polite">{quotedLineLabel(priced, pricedLine, formatMoney)}</span>
           </div>
           <p className="text-xs text-stone-500 mb-4 text-right">
-            {totalBoardFeet.toFixed(2)} board ft × {formatCurrency(species.rate)}. Tax and shipping at checkout.
+            {totalBoardFeet.toFixed(2)} board ft{pricedLine?.rate_per_board_foot ? ` × ${formatMoney(pricedLine.rate_per_board_foot)}` : ''}. Tax and shipping at checkout.
           </p>
+          {priced.status === 'error' && <p className="text-xs text-red-600 mb-4 text-right" role="alert">{priced.error}</p>}
           <div className="grid grid-cols-[auto_1fr] gap-2">
             <button onClick={copyShareLink} className={`px-4 py-4 rounded-xl font-bold border-2 flex items-center gap-2 transition ${darkMode ? 'border-stone-700 hover:bg-stone-800' : 'border-stone-200 hover:bg-stone-100'}`} aria-label="Copy a link to this design">
               {shareState.status === 'copied' ? <Check className="w-4 h-4 text-green-600" /> : <Link2 className="w-4 h-4" />}

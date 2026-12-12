@@ -17,6 +17,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from . import fx
+from .money import Money
 from .models import (
     Category,
     ExchangeRateCache,
@@ -89,9 +90,9 @@ class BoardFeetTests(BaseCase):
 class PricingTests(BaseCase):
     def test_totals_add_up_and_tax_is_to_the_cent(self):
         priced = price_order([{"product_id": self.oak.id, "quantity": 1}])
-        self.assertEqual(priced["subtotal"], Decimal("125.00"))
-        self.assertEqual(priced["tax"], Decimal("8.75"))
-        self.assertEqual(priced["total"], Decimal("151.75"))
+        self.assertEqual(priced["subtotal"].amount, Decimal("125.00"))
+        self.assertEqual(priced["tax"].amount, Decimal("8.75"))
+        self.assertEqual(priced["total"].amount, Decimal("151.75"))
 
     def test_custom_line_uses_species_rate(self):
         priced = price_order([{
@@ -101,7 +102,7 @@ class PricingTests(BaseCase):
         line = priced["items"][0]
         self.assertEqual(line["board_feet"], "12.000")
         self.assertEqual(line["unit_price"], "180.00")  # 12 bf * $15
-        self.assertEqual(priced["subtotal"], Decimal("360.00"))
+        self.assertEqual(priced["subtotal"].amount, Decimal("360.00"))
 
     def test_waste_allowance(self):
         priced = price_order([{
@@ -122,9 +123,9 @@ class PricingTests(BaseCase):
         self.assertEqual(a["subtotal"], b["subtotal"])
 
     def test_converted_parts_add_up(self):
-        priced = price_order([{"product_id": self.odd.id, "quantity": 3}], Decimal("90.951234"))
+        priced = price_order([{"product_id": self.odd.id, "quantity": 3}], "INR", Decimal("90.951234"))
         self.assertEqual(priced["total"], priced["subtotal"] + priced["shipping"] + priced["tax"])
-        self.assertEqual(priced["subtotal"], Decimal(priced["items"][0]["line_total"]))
+        self.assertEqual(priced["subtotal"].amount, Decimal(priced["items"][0]["line_total"]))
 
     def test_rejects_bad_input(self):
         bad = [
@@ -156,22 +157,22 @@ class PricingDataTests(BaseCase):
     def test_seeded_values_are_the_old_ones(self):
         self.assertEqual(PricingSettings.load().tax_rate, Decimal("0.0700"))
         priced = price_order(self.cart())
-        self.assertEqual(priced["shipping"], Decimal("18.00"))
-        self.assertEqual(priced["tax"], Decimal("8.75"))
+        self.assertEqual(priced["shipping"].amount, Decimal("18.00"))
+        self.assertEqual(priced["tax"].amount, Decimal("8.75"))
 
     def test_tax_rate_is_read_from_settings(self):
         settings = PricingSettings.load()
         settings.tax_rate = Decimal("0.1800")
         settings.save()
-        self.assertEqual(price_order(self.cart())["tax"], Decimal("22.50"))
+        self.assertEqual(price_order(self.cart())["tax"].amount, Decimal("22.50"))
 
     def test_first_matching_shipping_rule_wins(self):
         ShippingRule.objects.create(name="Free over $100", amount_usd=Decimal("0.00"),
                                     min_subtotal_usd=Decimal("100.00"))
         ShippingRule.objects.filter(name="Flat rate").update(sort_order=1)
-        self.assertEqual(price_order(self.cart())["shipping"], Decimal("0.00"))
+        self.assertEqual(price_order(self.cart())["shipping"].amount, Decimal("0.00"))
         small = [{"product_id": self.odd.id, "quantity": 1}]  # $33.30: below the free threshold
-        self.assertEqual(price_order(small)["shipping"], Decimal("18.00"))
+        self.assertEqual(price_order(small)["shipping"].amount, Decimal("18.00"))
 
     def test_free_shipping_threshold_uses_the_usd_subtotal(self):
         ShippingRule.objects.create(name="Free over $100", amount_usd=Decimal("0.00"),
@@ -179,7 +180,7 @@ class PricingDataTests(BaseCase):
         ShippingRule.objects.filter(name="Flat rate").update(sort_order=1)
         # $33.30 is far more than 100 in rupees, but still under $100.
         small = [{"product_id": self.odd.id, "quantity": 1}]
-        self.assertEqual(price_order(small, Decimal("90"))["shipping"], Decimal("1620.00"))
+        self.assertEqual(price_order(small, "INR", Decimal("90"))["shipping"].amount, Decimal("1620.00"))
 
     def test_no_shipping_rule_is_an_error_not_free_shipping(self):
         ShippingRule.objects.update(is_active=False)
@@ -208,7 +209,7 @@ class OrderApiTests(BaseCase):
     def test_fractional_prices_are_accepted(self):
         response = self.order([{"product_id": self.odd.id, "quantity": 3}])
         self.assertEqual(response.status_code, 201, response.data)
-        self.assertEqual(response.data["subtotal"], "99.90")
+        self.assertEqual(response.data["subtotal"], {"amount": "99.90", "currency": "USD"})
 
     def test_order_uses_the_currency_the_customer_saw(self):
         ExchangeRateCache.objects.create(pair="USD_INR", rate=Decimal("90"))
@@ -219,11 +220,11 @@ class OrderApiTests(BaseCase):
             format="json", HTTP_X_COUNTRY_CODE="IN",
         )
         self.assertEqual(response.data["currency"], "USD")
-        self.assertEqual(response.data["subtotal"], "125.00")
+        self.assertEqual(response.data["subtotal"], {"amount": "125.00", "currency": "USD"})
 
         response = self.order([{"product_id": self.oak.id}], currency="INR")
         self.assertEqual(response.data["currency"], "INR")
-        self.assertEqual(response.data["subtotal"], "11250.00")
+        self.assertEqual(response.data["subtotal"], {"amount": "11250.00", "currency": "INR"})
         order = OrderSnapshot.objects.get(reference=response.data["reference"])
         self.assertEqual(order.exchange_rate, Decimal("90"))
 
@@ -267,7 +268,7 @@ class OrderApiTests(BaseCase):
         reference = self.order([{"product_id": self.oak.id}], phone="12345").data["reference"]
         response = self.client.get(f"/api/orders/{reference}/")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["total"], "151.75")
+        self.assertEqual(response.data["total"], {"amount": "151.75", "currency": "USD"})
         self.assertNotIn("address_line1", response.data)
         self.assertNotIn("phone", response.data)
         self.assertEqual(self.client.get("/api/orders/").status_code, 405)
@@ -403,6 +404,67 @@ class ExchangeRateTests(BaseCase):
             "items": [{"product_id": self.oak.id}], "currency": "USD",
         }, format="json")
         self.assertEqual((response.status_code, response.data["rate"], response.data["rate_stale"]), (200, "1", False))
+
+
+class MoneyTests(SimpleTestCase):
+    def test_converts_to_the_cent_half_up(self):
+        self.assertEqual(Money(Decimal("33.30"), "USD").convert("INR", Decimal("83.123456")),
+                         Money(Decimal("2768.01"), "INR"))
+        self.assertEqual(Money(Decimal("0.125"), "USD").rounded().amount, Decimal("0.13"))
+
+    def test_refuses_mixed_currencies_and_floats(self):
+        with self.assertRaises(ValueError):
+            Money(Decimal("1"), "USD") + Money(Decimal("1"), "INR")
+        with self.assertRaises(TypeError):
+            Money(1.5, "USD")
+        with self.assertRaises(TypeError):
+            Money(Decimal("1"), "USD") * 1.5
+        with self.assertRaises(ValueError):
+            Money(Decimal("1"), "EUR")
+
+    def test_wire_format_uses_strings(self):
+        self.assertEqual(Money(Decimal("7"), "INR").as_json(), {"amount": "7.00", "currency": "INR"})
+
+
+class MoneyOnTheWireTests(BaseCase):
+    def setUp(self):
+        super().setUp()
+        ExchangeRateCache.objects.create(pair="USD_INR", rate=Decimal("90"))
+
+    def test_quote_lines_carry_their_currency(self):
+        response = self.client.post("/api/orders/quote/", {"currency": "INR", "items": [{
+            "kind": "custom", "species": "walnut",
+            "pieces": [{"shape": "rect", "length_ft": 8, "width_in": 6, "thickness_in": 1}],
+        }]}, format="json")
+        line = response.data["items"][0]
+        self.assertEqual(line["unit_price"], {"amount": "5400.00", "currency": "INR"})  # 4 bf * $15 * 90
+        self.assertEqual(line["rate_per_board_foot"], {"amount": "1350.00", "currency": "INR"})
+        self.assertEqual(line["rate_per_board_foot_usd"], {"amount": "15.00", "currency": "USD"})
+        self.assertEqual(response.data["total"]["currency"], "INR")
+        self.assertEqual(response.data["tax_rate"], "0.0700")
+
+    def test_catalogue_prices_in_the_requested_currency(self):
+        species = self.client.get("/api/species/?currency=INR").data
+        walnut = next(s for s in species if s["key"] == "walnut")
+        self.assertEqual(walnut["price_per_board_foot"], {"amount": "1350.00", "currency": "INR"})
+        product = self.client.get(f"/api/products/{self.oak.id}/").data
+        self.assertEqual(product["price"], {"amount": "125.00", "currency": "USD"})
+        self.assertEqual(self.client.get("/api/products/?currency=EUR").status_code, 400)
+
+    def test_inr_catalogue_without_a_rate_is_refused(self):
+        ExchangeRateCache.objects.all().delete()
+        self.assertEqual(self.client.get("/api/species/?currency=INR").status_code, 400)
+
+    def test_orders_saved_before_money_objects_still_read(self):
+        order = OrderSnapshot.objects.create(
+            payload={"items": [{"kind": "product", "name": "Old", "quantity": 1,
+                                "unit_price": "10.00", "line_total": "10.00"}]},
+            subtotal=Decimal("10.00"), shipping=Decimal("18.00"), tax=Decimal("0.70"),
+            total=Decimal("28.70"), currency="USD",
+        )
+        data = self.client.get(f"/api/orders/{order.reference}/").data
+        self.assertEqual(data["items"][0]["line_total"], {"amount": "10.00", "currency": "USD"})
+        self.assertEqual(data["total"], {"amount": "28.70", "currency": "USD"})
 
 
 class SettingsFromEnvironmentTests(SimpleTestCase):

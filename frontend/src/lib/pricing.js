@@ -1,21 +1,17 @@
-// Board-foot maths shared by the configurator, the calculator and the cart.
-// These mirror backend/products/pricing.py. They drive the live display only:
-// the server re-prices every order from its own rates.
+// Board-foot geometry shared by the configurator, the calculator and the cart.
+// It mirrors the measuring in backend/products/pricing.py so sizes can be shown
+// while you work. There is no money here: every price comes from the server.
 
 // The 3D scene uses a different scale per axis (see LogConfigurator).
 export const FT_PER_UNIT_LENGTH = 2;
 export const IN_PER_UNIT_WIDTH = 12;
 export const IN_PER_UNIT_THICKNESS = 10;
 
-export const TAX_RATE = 0.07;
-export const SHIPPING_FLAT_USD = 18;
-
 const round = (value, places) => {
   const f = 10 ** places;
   return Math.round((value + Number.EPSILON) * f) / f;
 };
 export const roundBoardFeet = (value) => round(value, 3);
-export const roundMoney = (value) => round(value, 2);
 
 export const boardFeetRect = (lengthFt, widthIn, thicknessIn) =>
   (Number(lengthFt) * Number(widthIn) * Number(thicknessIn)) / 12;
@@ -67,9 +63,6 @@ export const pieceBoardFeet = (piece) => {
 /** Total board feet of a custom item, including its waste allowance. */
 export const piecesBoardFeet = (pieces, wastePercent = 0) =>
   roundBoardFeet(pieces.reduce((sum, p) => sum + pieceBoardFeet(p), 0) * (1 + (Number(wastePercent) || 0) / 100));
-
-export const priceForBoardFeet = (boardFeet, ratePerBoardFoot) =>
-  roundMoney(boardFeet * Number(ratePerBoardFoot));
 
 /** Real-world size of a configurator piece. */
 export const plankDimensions = (plank) => {

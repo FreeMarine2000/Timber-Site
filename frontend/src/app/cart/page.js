@@ -9,7 +9,9 @@ import PageShell, { PageIntro, card, inputClass, labelClass } from '@/components
 import { toOrderItem, useCart } from '@/Context/CartContext';
 import { useCurrency } from '@/Context/CurrencyContext';
 import { useAuth } from '@/Context/AuthContext';
-import { apiErrorMessage, createOrder, quoteOrder } from '@/lib/api';
+import { apiErrorMessage, createOrder } from '@/lib/api';
+import { formatRate } from '@/lib/money';
+import { useQuote } from '@/lib/useQuote';
 import { useCanDraw, useSpecies } from '@/lib/species';
 import { getWoodSwatch } from '@/lib/woodGrain';
 
@@ -54,57 +56,36 @@ function CustomDetails({ custom }) {
   );
 }
 
+// The exchange rate arrives as an exact string ("92.420000"); show it compactly.
+const formatRateNumber = (rate) => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 4 }).format(String(rate));
+
+const formatDate = (iso) => {
+  if (!iso) return 'a while ago';
+  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso));
+};
+
 export default function CartPage() {
-  const { cart, loaded, updateQuantity, removeFromCart, clearCart, cartTotal } = useCart();
-  const { currency, rate, status: currencyStatus, formatCurrency, formatMoney } = useCurrency();
+  const { cart, loaded, updateQuantity, removeFromCart, clearCart } = useCart();
+  const { currency, status: currencyStatus, rateStale, rateFetchedAt, unavailableCurrency, formatMoney } = useCurrency();
   const { user, status: authStatus } = useAuth();
   const speciesList = useSpecies();
   const canDraw = useCanDraw();
   const swatchOf = (s) => (canDraw ? getWoodSwatch(s) : '');
   const router = useRouter();
 
-  const [quote, setQuote] = useState(null);
-  const [quoteError, setQuoteError] = useState('');
-  const [quoting, setQuoting] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [fieldErrors, setFieldErrors] = useState({});
   const [submitError, setSubmitError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const orderItems = useMemo(() => cart.map(toOrderItem), [cart]);
-  const itemsKey = JSON.stringify(orderItems);
 
-  // Ask the server for the real prices whenever the cart or currency changes.
-  useEffect(() => {
-    if (!loaded || currencyStatus === 'loading') return undefined;
-    if (orderItems.length === 0) {
-      setQuote(null);  
-      setQuoteError('');
-      return undefined;
-    }
-    let active = true;
-    setQuoting(true);
-    const timer = setTimeout(() => {
-      quoteOrder(orderItems, currency)
-        .then((data) => {
-          if (!active) return;
-          setQuote(data);
-          setQuoteError('');
-        })
-        .catch((error) => {
-          if (!active) return;
-          setQuote(null);
-          setQuoteError(apiErrorMessage(error, 'We could not price your cart.'));
-        })
-        .finally(() => { if (active) setQuoting(false); });
-    }, 250);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  // itemsKey stands in for orderItems so a new array with the same content does not re-quote.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [itemsKey, currency, loaded, currencyStatus]);
+  // The server prices the cart whenever it or the currency changes. While a new
+  // quote is on its way the last one stays on screen, dimmed.
+  const priced = useQuote(orderItems, currency, { enabled: loaded && currencyStatus !== 'loading', delay: 250 });
+  const quote = priced.quote || priced.lastQuote;
+  const quoting = priced.status === 'loading';
+  const quoteError = priced.error;
 
   // Restore saved delivery details, then fill gaps from the account.
   useEffect(() => {
@@ -114,7 +95,7 @@ export default function CartPage() {
     } catch {
       saved = {};
     }
-    setForm((prev) => {  
+    setForm((prev) => { // eslint-disable-line react-hooks/set-state-in-effect -- restoring browser storage after mount
       const next = { ...prev };
       Object.keys(EMPTY_FORM).forEach((k) => {
         if (!next[k] && typeof saved[k] === 'string') next[k] = saved[k];
@@ -125,7 +106,7 @@ export default function CartPage() {
 
   useEffect(() => {
     if (authStatus !== 'signed-in' || !user) return;
-    setForm((prev) => ({  
+    setForm((prev) => ({ // eslint-disable-line react-hooks/set-state-in-effect -- filling the form once the account has loaded
       ...prev,
       // The account's details win over ones remembered from an earlier guest order.
       customer_name: user.name || prev.customer_name,
@@ -179,7 +160,7 @@ export default function CartPage() {
     return { src: TEXTURE_BANK[index % TEXTURE_BANK.length] };
   };
 
-  const money = (amount) => formatMoney(amount, quote?.currency || currency);
+  const money = (value) => formatMoney(value, quote?.currency || currency);
 
   return (
     <PageShell>
@@ -211,7 +192,7 @@ export default function CartPage() {
         <form onSubmit={handleCheckout} className="grid grid-cols-1 lg:grid-cols-3 gap-10" noValidate>
           <div className="lg:col-span-2 space-y-6">
             {cart.map((item, index) => {
-              const priced = quoteLines?.[index];
+              const pricedLine = quoteLines?.[index];
               const image = lineImage(item, index);
               return (
                 <div key={item.lineId} className={`group ${card} p-5 sm:p-6`}>
@@ -222,19 +203,19 @@ export default function CartPage() {
                     <div className="flex-1 min-w-0 space-y-3">
                       <div className="flex items-start justify-between gap-4">
                         <div className="min-w-0">
-                          <h3 className="text-xl font-serif text-stone-900 dark:text-white">{priced?.name || item.name}</h3>
+                          <h3 className="text-xl font-serif text-stone-900 dark:text-white">{pricedLine?.name || item.name}</h3>
                           <p className="text-sm text-stone-500 dark:text-stone-400 mt-1">
                             {item.kind === 'custom'
-                              ? (priced ? `${priced.board_feet} board ft at ${money(Number(priced.rate_per_board_foot_usd) * Number(quote.rate))}/bf` : item.summary)
+                              ? (pricedLine?.rate_per_board_foot ? `${pricedLine.board_feet} board ft at ${money(pricedLine.rate_per_board_foot)}/bf` : item.summary)
                               : (item.wood_type || 'Premium hardwood')}
                           </p>
                         </div>
                         <div className="text-right shrink-0">
                           <p className="text-lg font-bold text-stone-900 dark:text-white">
-                            {priced ? money(priced.line_total) : formatCurrency((Number(item.kind === 'custom' ? item.estimate : item.price) || 0) * item.quantity)}
+                            {pricedLine ? money(pricedLine.line_total) : <span className="text-sm font-normal text-stone-400">{quoteError ? 'Unavailable' : 'Pricing…'}</span>}
                           </p>
                           {item.quantity > 1 && (
-                            <p className="text-xs text-stone-500">{priced ? money(priced.unit_price) : formatCurrency(item.kind === 'custom' ? item.estimate : item.price)} each</p>
+                            pricedLine && <p className="text-xs text-stone-500">{money(pricedLine.unit_price)} each</p>
                           )}
                         </div>
                       </div>
@@ -311,28 +292,31 @@ export default function CartPage() {
               </div>
               <p className="text-[11px] text-white/60 dark:text-stone-500">
                 {currencyStatus === 'loading' ? 'Checking your currency…'
-                  : currency === 'INR' ? `Prices in rupees for your location (1 USD = ${Number(quote?.rate || rate).toFixed(2)} INR).`
+                  : currency === 'INR' ? `Prices in rupees for your location${quote?.rate ? ` (1 USD = ${formatRateNumber(quote.rate)} INR)` : ''}.`
+                  : unavailableCurrency ? `Prices in US dollars: ${unavailableCurrency} prices are not available right now.`
                   : 'Prices in US dollars.'}
               </p>
+              {currency !== 'USD' && (quote?.rate_stale ?? rateStale) && (
+                <p className="text-[11px] text-amber-300 dark:text-amber-700" role="status">
+                  The exchange rate was last updated {formatDate(quote?.rate_fetched_at || rateFetchedAt)} and may be out of date.
+                </p>
+              )}
               {quote ? (
-                <>
+                <div className={`space-y-4 ${quoting ? 'opacity-60' : ''}`}>
                   <div className="flex items-center justify-between"><span className="text-white/70 dark:text-stone-500">Subtotal</span><span className="font-semibold">{money(quote.subtotal)}</span></div>
                   <div className="flex items-center justify-between"><span className="text-white/70 dark:text-stone-500">Shipping</span><span className="font-semibold">{money(quote.shipping)}</span></div>
-                  <div className="flex items-center justify-between"><span className="text-white/70 dark:text-stone-500">Tax (7%)</span><span className="font-semibold">{money(quote.tax)}</span></div>
+                  <div className="flex items-center justify-between"><span className="text-white/70 dark:text-stone-500">Tax{quote.tax_rate ? ` (${formatRate(quote.tax_rate)})` : ''}</span><span className="font-semibold">{money(quote.tax)}</span></div>
                   <div className="h-px bg-white/10 dark:bg-stone-200/60" />
                   <div className="flex items-center justify-between text-lg"><span className="font-semibold">Total</span><span className="font-bold">{money(quote.total)}</span></div>
-                </>
-              ) : (
-                <div className="flex items-center justify-between">
-                  <span className="text-white/70 dark:text-stone-500">Estimated subtotal</span>
-                  <span className="font-semibold">{formatCurrency(cartTotal)}</span>
                 </div>
+              ) : (
+                !quoteError && <p className="text-white/70 dark:text-stone-500">Pricing your cart…</p>
               )}
               {quoting && <p className="text-xs text-white/60 dark:text-stone-500 flex items-center gap-2"><Loader2 className="w-3 h-3 animate-spin" /> Updating prices…</p>}
               {quoteError && <p className="text-xs text-red-300 dark:text-red-600" role="alert">{quoteError}</p>}
             </div>
 
-            <button type="submit" disabled={isSubmitting || !quote || quoting} className="mt-8 w-full inline-flex items-center justify-center gap-2 bg-white text-stone-900 dark:bg-stone-900 dark:text-white py-3 rounded-xl font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors disabled:opacity-60 disabled:cursor-not-allowed">
+            <button type="submit" disabled={isSubmitting || priced.status !== 'ready'} className="mt-8 w-full inline-flex items-center justify-center gap-2 bg-white text-stone-900 dark:bg-stone-900 dark:text-white py-3 rounded-xl font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors disabled:opacity-60 disabled:cursor-not-allowed">
               {isSubmitting ? 'Placing order…' : 'Place order'}
             </button>
             {submitError && <p className="mt-4 text-xs text-red-300 dark:text-red-600" role="alert">{submitError}</p>}

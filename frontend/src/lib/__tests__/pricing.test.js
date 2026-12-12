@@ -7,7 +7,6 @@ import {
   piecesBoardFeet,
   plankBoardFeet,
   plankToPiece,
-  priceForBoardFeet,
 } from '@/lib/pricing';
 
 // Expected numbers match backend/products/tests.py, so client and server agree.
@@ -29,7 +28,6 @@ describe('board feet', () => {
     const pieces = [{ shape: 'rect', length_ft: 8, width_in: 6, thickness_in: 1, quantity: 3 }];
     expect(piecesBoardFeet(pieces)).toBe(12);
     expect(piecesBoardFeet([{ shape: 'rect', length_ft: 10, width_in: 12, thickness_in: 1 }], 10)).toBe(11);
-    expect(priceForBoardFeet(12, 15)).toBe(180);
   });
 });
 

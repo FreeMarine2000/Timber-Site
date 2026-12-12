@@ -8,13 +8,15 @@ const STORAGE_KEY = 'timberCart';
 const makeLineId = () =>
   typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2);
 
-// Carts saved before line ids existed are whole product objects.
+// Carts saved before line ids existed are whole product objects. Prices saved
+// by older versions (`price`, `estimate`) are dropped: the server prices the cart.
 const normalizeLine = (item) => {
   if (!item || typeof item !== 'object') return null;
   const quantity = Number.isInteger(item.quantity) && item.quantity > 0 ? item.quantity : 1;
   if (item.kind === 'custom') {
     if (!item.custom || !Array.isArray(item.custom.pieces)) return null;
-    return { ...item, lineId: item.lineId || makeLineId(), quantity };
+    const { estimate: _estimate, ...rest } = item;
+    return { ...rest, lineId: item.lineId || makeLineId(), quantity };
   }
   const productId = item.productId ?? item.id;
   if (!Number.isInteger(productId)) return null;
@@ -25,7 +27,6 @@ const normalizeLine = (item) => {
     name: item.name,
     wood_type: item.wood_type,
     unit: item.unit,
-    price: item.price, // last known USD price, for display only
     quantity,
   };
 };
@@ -94,8 +95,8 @@ export function CartProvider({ children }) {
   }, []);
 
   /** Add a made-to-order item. `custom` is the order payload (species, pieces...). */
-  const addCustomToCart = useCallback(({ name, summary, estimate, custom }, quantity = 1) => {
-    const line = { lineId: makeLineId(), kind: 'custom', name, summary, estimate, custom, quantity };
+  const addCustomToCart = useCallback(({ name, summary, custom }, quantity = 1) => {
+    const line = { lineId: makeLineId(), kind: 'custom', name, summary, custom, quantity };
     setCart((prev) => [...prev, line]);
     setIsCartOpen(true);
     return line.lineId;
@@ -112,23 +113,19 @@ export function CartProvider({ children }) {
     setCart((prev) => prev.map((item) => (item.lineId === lineId ? { ...item, quantity: newQty } : item)));
   }, []);
 
-  const value = useMemo(() => {
-    const unitEstimate = (item) => Number(item.kind === 'custom' ? item.estimate : item.price) || 0;
-    return {
-      cart,
-      loaded,
-      addToCart,
-      addCustomToCart,
-      removeFromCart,
-      updateQuantity,
-      clearCart,
-      // USD estimate from last known prices; the server quote is authoritative.
-      cartTotal: cart.reduce((total, item) => total + unitEstimate(item) * item.quantity, 0),
-      cartCount: cart.reduce((total, item) => total + item.quantity, 0),
-      isCartOpen,
-      setIsCartOpen,
-    };
-  }, [cart, loaded, addToCart, addCustomToCart, removeFromCart, updateQuantity, clearCart, isCartOpen]);
+  const value = useMemo(() => ({
+    cart,
+    loaded,
+    addToCart,
+    addCustomToCart,
+    removeFromCart,
+    updateQuantity,
+    clearCart,
+    // No prices here: the cart page asks the server for a quote.
+    cartCount: cart.reduce((total, item) => total + item.quantity, 0),
+    isCartOpen,
+    setIsCartOpen,
+  }), [cart, loaded, addToCart, addCustomToCart, removeFromCart, updateQuantity, clearCart, isCartOpen]);
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
 }

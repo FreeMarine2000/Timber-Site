@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { getLocationCurrency } from '@/lib/api';
+import { formatMoney as formatMoneyValue } from '@/lib/money';
 
 const CurrencyContext = createContext();
 
@@ -13,9 +14,20 @@ const regionFromLocale = (locale) => {
   }
 };
 
-/** One currency lookup for the whole site. Prices are stored in USD. */
+/**
+ * Which currency to show prices in, chosen by the server from the visitor's
+ * location. Prices themselves always come from the server in that currency:
+ * nothing here converts or calculates money.
+ */
 export function CurrencyProvider({ children }) {
-  const [state, setState] = useState({ currency: 'USD', rate: 1, status: 'loading' });
+  const [state, setState] = useState({
+    currency: 'USD',
+    status: 'loading',
+    rate: null, // USD -> currency, for the "1 USD = ..." notice only
+    rateFetchedAt: null,
+    rateStale: false,
+    unavailableCurrency: null,
+  });
 
   useEffect(() => {
     let active = true;
@@ -26,40 +38,31 @@ export function CurrencyProvider({ children }) {
       countryCode: regionFromLocale(locale),
     };
     getLocationCurrency(hints)
-      .then(({ currency, rate }) => {
+      .then((data) => {
         if (!active) return;
-        const numericRate = Number(rate);
-        if (currency === 'INR' && numericRate > 0) setState({ currency: 'INR', rate: numericRate, status: 'ready' });
-        else setState({ currency: 'USD', rate: 1, status: 'ready' });
+        setState({
+          currency: data.currency === 'INR' ? 'INR' : 'USD',
+          status: 'ready',
+          rate: data.rate ?? null,
+          rateFetchedAt: data.rate_fetched_at ?? null,
+          rateStale: Boolean(data.rate_stale),
+          unavailableCurrency: data.unavailable_currency ?? null,
+        });
       })
       .catch((error) => {
         console.error('Currency detection failed; showing USD:', error);
-        if (active) setState({ currency: 'USD', rate: 1, status: 'fallback' });
+        if (active) setState((s) => ({ ...s, currency: 'USD', status: 'fallback' }));
       });
     return () => { active = false; };
   }, []);
 
-  /** Format an amount already in the display currency (e.g. a server quote). */
-  const formatMoney = useCallback((amount, currency = state.currency, { whole = false } = {}) => {
-    const digits = whole ? 0 : 2;
-    return new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : 'en-US', {
-      style: 'currency',
-      currency,
-      minimumFractionDigits: digits,
-      maximumFractionDigits: digits,
-    }).format(Number(amount) || 0);
-  }, [state.currency]);
-
-  /** Convert a USD amount and format it, the way the server will convert it. */
-  const formatCurrency = useCallback((usdAmount, options) => {
-    const converted = Math.round((Number(usdAmount) || 0) * state.rate * 100) / 100;
-    return formatMoney(converted, state.currency, options);
-  }, [formatMoney, state.currency, state.rate]);
-
-  const value = useMemo(
-    () => ({ ...state, formatCurrency, formatMoney }),
-    [state, formatCurrency, formatMoney]
+  /** Format a Money object from the server, or a bare amount in the display currency. */
+  const formatMoney = useCallback(
+    (value, currency = state.currency, options) => formatMoneyValue(value, currency, options),
+    [state.currency],
   );
+
+  const value = useMemo(() => ({ ...state, formatMoney }), [state, formatMoney]);
   return <CurrencyContext.Provider value={value}>{children}</CurrencyContext.Provider>;
 }
 

@@ -30,11 +30,13 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const { addToCart } = useCart();
-  const { formatCurrency } = useCurrency();
+  const { currency, status: currencyStatus, formatMoney } = useCurrency();
 
+  // Prices arrive as Money in the display currency, converted by the server.
   useEffect(() => {
+    if (currencyStatus === 'loading') return undefined;
     let active = true;
-    getProducts()
+    getProducts({ currency })
       .then((data) => { if (active) setProducts(Array.isArray(data) ? data : []); })
       .catch((err) => {
         console.error('Failed to fetch timber:', err);
@@ -42,7 +44,7 @@ export default function Home() {
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [currency, currencyStatus]);
 
   const getProductImage = (index) => TEXTURE_BANK[index % TEXTURE_BANK.length];
   const featuredProduct = products[0];
@@ -94,7 +96,7 @@ export default function Home() {
                     <p className="text-xs font-bold uppercase tracking-widest text-orange-600 mb-2">Featured Slab</p>
                     <h3 className="text-2xl font-serif text-stone-900 dark:text-white">{featuredProduct.name}</h3>
                     <div className="mt-4 flex items-center justify-between">
-                      <p className="text-xl font-bold text-stone-900 dark:text-white">{formatCurrency(featuredProduct.price)}</p>
+                      <p className="text-xl font-bold text-stone-900 dark:text-white">{formatMoney(featuredProduct.price)}</p>
                       <button onClick={() => addToCart(featuredProduct)} className="text-sm underline underline-offset-4 hover:text-orange-600 dark:text-stone-300 dark:hover:text-orange-500">
                         Add to Cart
                       </button>
@@ -168,7 +170,7 @@ export default function Home() {
                   <h3 className="text-lg font-bold text-stone-900 dark:text-white group-hover:underline decoration-orange-600 underline-offset-4 decoration-2">{product.name}</h3>
                   <div className="flex justify-between items-center text-sm">
                     <p className="text-stone-500 dark:text-stone-400 font-medium">{product.wood_type || 'Hardwood'}</p>
-                    <p className="text-stone-900 dark:text-white font-bold">{formatCurrency(product.price)}</p>
+                    <p className="text-stone-900 dark:text-white font-bold">{formatMoney(product.price)}</p>
                   </div>
                 </div>
               </div>

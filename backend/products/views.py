@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 from .emails import send_order_received_email
 from .fx import RateUnavailable, rate_info
 from .models import Category, Product, OrderSnapshot, WoodSpecies
+from .money import line_to_wire
 from .pricing import PricingError, price_order
 from .serializers import (
     CategorySerializer,
@@ -43,11 +44,23 @@ def infer_currency_from_request(request):
     return OrderSnapshot.Currency.USD
 
 
+class DisplayCurrencyMixin:
+    """Catalogue prices in the currency asked for with ?currency=USD|INR (default USD)."""
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        currency = (self.request.query_params.get('currency') or 'USD').upper()
+        if currency not in OrderSnapshot.Currency.values:
+            raise ValidationError({"currency": ["Currency must be USD or INR."]})
+        context["display_rate"] = rate_or_400(currency)
+        return context
+
+
 class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = Category.objects.all()
     serializer_class = CategorySerializer
 
-class ProductViewSet(viewsets.ReadOnlyModelViewSet):
+class ProductViewSet(DisplayCurrencyMixin, viewsets.ReadOnlyModelViewSet):
     queryset = Product.objects.all()
     serializer_class = ProductSerializer
     
@@ -64,7 +77,7 @@ class ProductViewSet(viewsets.ReadOnlyModelViewSet):
         return queryset
 
 
-class WoodSpeciesViewSet(viewsets.ReadOnlyModelViewSet):
+class WoodSpeciesViewSet(DisplayCurrencyMixin, viewsets.ReadOnlyModelViewSet):
     queryset = WoodSpecies.objects.filter(is_active=True)
     serializer_class = WoodSpeciesSerializer
     lookup_field = 'key'
@@ -81,7 +94,7 @@ def rate_or_400(currency):
 def price_items_or_400(items, currency):
     rate = rate_or_400(currency)
     try:
-        return price_order(items, rate.rate), rate
+        return price_order(items, currency, rate.rate), rate
     except PricingError as exc:
         raise ValidationError({"items": [str(exc)]})
 
@@ -109,10 +122,10 @@ class OrderViewSet(viewsets.GenericViewSet):
         order = OrderSnapshot.objects.create(
             user=request.user if request.user.is_authenticated else None,
             payload={"items": priced["items"]},
-            subtotal=priced["subtotal"],
-            shipping=priced["shipping"],
-            tax=priced["tax"],
-            total=priced["total"],
+            subtotal=priced["subtotal"].amount,
+            shipping=priced["shipping"].amount,
+            tax=priced["tax"].amount,
+            total=priced["total"].amount,
             exchange_rate=rate.rate,
             **data,
         )
@@ -135,11 +148,12 @@ class OrderViewSet(viewsets.GenericViewSet):
         currency = serializer.validated_data['currency']
         priced, rate = price_items_or_400(serializer.validated_data['items'], currency)
         return Response({
-            "items": priced["items"],
-            "subtotal": str(priced["subtotal"]),
-            "shipping": str(priced["shipping"]),
-            "tax": str(priced["tax"]),
-            "total": str(priced["total"]),
+            "items": [line_to_wire(line, currency) for line in priced["items"]],
+            "subtotal": priced["subtotal"].as_json(),
+            "shipping": priced["shipping"].as_json(),
+            "tax": priced["tax"].as_json(),
+            "tax_rate": str(priced["tax_rate"]),
+            "total": priced["total"].as_json(),
             "currency": currency,
             **rate.as_json(),
         })

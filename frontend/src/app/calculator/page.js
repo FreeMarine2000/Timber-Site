@@ -8,7 +8,8 @@ import { useCart } from '@/Context/CartContext';
 import { useCurrency } from '@/Context/CurrencyContext';
 import { useCanDraw, useSpecies } from '@/lib/species';
 import { getWoodSwatch } from '@/lib/woodGrain';
-import { boardFeetRect, priceForBoardFeet, roundBoardFeet } from '@/lib/pricing';
+import { boardFeetRect, roundBoardFeet } from '@/lib/pricing';
+import { quotedLineLabel, useQuote } from '@/lib/useQuote';
 import { buildCutList } from '@/lib/cutList';
 
 const STORAGE_KEY = 'timberCalculator';
@@ -55,7 +56,7 @@ export default function CalculatorPage() {
   const canDraw = useCanDraw();
   const swatchOf = (s) => (canDraw ? getWoodSwatch(s) : '');
   const { addCustomToCart } = useCart();
-  const { formatCurrency } = useCurrency();
+  const { currency, status: currencyStatus, formatMoney } = useCurrency();
 
   const [rows, setRows] = useState(exampleRows);
   const [speciesKey, setSpeciesKey] = useState('oak');
@@ -134,8 +135,23 @@ export default function CalculatorPage() {
     };
   }, [rows, waste, stockLengthFt, kerf]);
 
-  const priceUsd = priceForBoardFeet(analysis.totalBoardFeet, species.rate);
   const canAdd = analysis.parts.length > 0 && !analysis.hasErrors;
+
+  // The order line exactly as the cart will send it; the server prices it.
+  const customItem = useMemo(() => (canAdd ? {
+    species: species.key,
+    source: 'calculator',
+    label: 'Cut list',
+    waste_percent: waste,
+    pieces: analysis.parts.map((p) => ({
+      shape: 'rect', name: p.name, quantity: p.quantity,
+      length_ft: p.lengthFt, width_in: p.widthIn, thickness_in: p.thicknessIn,
+    })),
+  } : null), [canAdd, species.key, waste, analysis.parts]);
+  const quoteItems = useMemo(() => (customItem ? [{ kind: 'custom', quantity: 1, ...customItem }] : []), [customItem]);
+  const priced = useQuote(quoteItems, currency, { enabled: currencyStatus !== 'loading' });
+  const shownQuote = priced.quote || priced.lastQuote;
+  const pricedLine = shownQuote?.items?.[0];
 
   const updateRow = (id, field, value) => setRows((prev) => prev.map((r) => (r.id === id ? { ...r, [field]: value } : r)));
   const applyNominal = (id, label) => {
@@ -148,17 +164,7 @@ export default function CalculatorPage() {
     addCustomToCart({
       name: `Cut list (${species.name})`,
       summary: `${analysis.parts.length} part type${analysis.parts.length === 1 ? '' : 's'} · ${analysis.totalBoardFeet.toFixed(2)} board ft incl. ${waste}% waste`,
-      estimate: priceUsd,
-      custom: {
-        species: species.key,
-        source: 'calculator',
-        label: 'Cut list',
-        waste_percent: waste,
-        pieces: analysis.parts.map((p) => ({
-          shape: 'rect', name: p.name, quantity: p.quantity,
-          length_ft: p.lengthFt, width_in: p.widthIn, thickness_in: p.thicknessIn,
-        })),
-      },
+      custom: customItem,
     });
     setAdded(true);
   };
@@ -213,7 +219,7 @@ export default function CalculatorPage() {
                   </button>
                 ))}
               </div>
-              <p className="mt-2 text-sm text-stone-500 dark:text-stone-400">{formatCurrency(species.rate)} per board foot</p>
+              <p className="mt-2 text-sm text-stone-500 dark:text-stone-400">{species.price ? `${formatMoney(species.price)} per board foot` : 'Loading price…'}</p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
@@ -358,9 +364,12 @@ export default function CalculatorPage() {
             <div className="flex justify-between"><dt className="text-white/70 dark:text-stone-500">With {waste}% waste</dt><dd className="font-semibold font-mono">{analysis.totalBoardFeet.toFixed(2)}</dd></div>
             <div className="flex justify-between"><dt className="text-white/70 dark:text-stone-500">Stock boards ({stockLengthFt} ft)</dt><dd className="font-semibold">{analysis.cutList.boardCount}</dd></div>
             <div className="h-px bg-white/10 dark:bg-stone-200/60" />
-            <div className="flex justify-between text-lg"><dt className="font-semibold">Price</dt><dd className="font-bold" aria-live="polite">{formatCurrency(priceUsd)}</dd></div>
+            <div className="flex justify-between text-lg"><dt className="font-semibold">Price</dt><dd className={`font-bold ${priced.status === 'loading' ? 'opacity-60' : ''}`} aria-live="polite">{quotedLineLabel(priced, pricedLine, formatMoney)}</dd></div>
           </dl>
-          <p className="mt-2 text-xs text-white/60 dark:text-stone-500">Board feet × {formatCurrency(species.rate)}. Tax and shipping at checkout.</p>
+          <p className="mt-2 text-xs text-white/60 dark:text-stone-500">
+            {pricedLine?.rate_per_board_foot ? `Board feet × ${formatMoney(pricedLine.rate_per_board_foot)}. ` : ''}Priced by our server. Tax and shipping at checkout.
+          </p>
+          {priced.status === 'error' && <p className="mt-2 text-xs text-red-300 dark:text-red-600" role="alert">{priced.error}</p>}
           <button onClick={addToCart} disabled={!canAdd} className="mt-6 w-full inline-flex items-center justify-center gap-2 bg-white text-stone-900 dark:bg-stone-900 dark:text-white py-3 rounded-xl font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
             <ShoppingBag className="w-4 h-4" /> Add to cart
           </button>

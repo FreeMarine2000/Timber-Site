@@ -1,12 +1,15 @@
 """Server-side pricing. The browser never decides what an order costs.
 
-All money is Decimal. Prices are worked out in USD and converted once, per
-line, so the saved parts of an order always add up to its saved total.
+Catalogue prices, species rates and shipping rules are in USD in the
+database; the tax rate is in PricingSettings. Money is Decimal throughout and
+carries its currency (see money.py). Prices are worked out in USD and converted
+once, per line, so the saved parts of an order always add up to its saved total.
 """
 import math
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from .models import PricingSettings, Product, ShippingRule, WoodSpecies
+from .money import Money
 
 CENT = Decimal("0.01")
 BF_PLACES = Decimal("0.001")
@@ -199,11 +202,12 @@ def _price_custom_line(item, species_by_key):
     }
 
 
-def price_order(items, rate=Decimal("1")):
+def price_order(items, currency="USD", rate=Decimal("1")):
     """Price `items` from the catalogue, species rates, shipping rules and tax.
 
-    `rate` converts USD into the order currency. Returns a dict with `items`
-    (JSON-safe priced lines) and Decimal `subtotal`, `shipping`, `tax`, `total`.
+    `rate` converts USD into `currency`. Returns a dict with the `currency`,
+    `items` (priced lines in the stored format: amounts as decimal strings in
+    the order currency) and Money `subtotal`, `shipping`, `tax`, `total`.
     Raises PricingError when anything cannot be priced.
     """
     if not isinstance(items, list) or not items:
@@ -225,8 +229,8 @@ def price_order(items, rate=Decimal("1")):
     species_by_key = {s.key: s for s in WoodSpecies.objects.filter(is_active=True)}
 
     lines = []
-    subtotal = Decimal(0)
-    subtotal_usd = Decimal(0)  # chooses the shipping rule, whatever the order currency
+    subtotal = Money.zero(currency)
+    subtotal_usd = Money.zero("USD")  # chooses the shipping rule, whatever the order currency
     for item in items:
         quantity = _quantity(item.get("quantity", 1))
         kind = item.get("kind", "product")
@@ -247,17 +251,23 @@ def price_order(items, rate=Decimal("1")):
         else:
             raise PricingError("Item kind must be product or custom.")
 
-        unit_price_usd = line.pop("unit_price_usd")
-        subtotal_usd += money(unit_price_usd) * quantity
-        unit_price = money(unit_price_usd * rate)
+        unit_price_usd = Money(line.pop("unit_price_usd"), "USD").rounded()
+        subtotal_usd += unit_price_usd * quantity
+        unit_price = unit_price_usd.convert(currency, rate)
         line_total = unit_price * quantity
         subtotal += line_total
-        line.update(quantity=quantity, unit_price=str(unit_price), line_total=str(line_total))
+        if "rate_per_board_foot_usd" in line:
+            rate_usd = Money(Decimal(line["rate_per_board_foot_usd"]), "USD")
+            line["rate_per_board_foot"] = str(rate_usd.convert(currency, rate).amount)
+        line.update(quantity=quantity, unit_price=str(unit_price.amount), line_total=str(line_total.amount))
         lines.append(line)
 
-    shipping = money(shipping_usd_for(subtotal_usd) * rate)
-    tax = money(subtotal * PricingSettings.load().tax_rate)
+    shipping = Money(shipping_usd_for(subtotal_usd.amount), "USD").convert(currency, rate)
+    tax_rate = PricingSettings.load().tax_rate
+    tax = (subtotal * tax_rate).rounded()
     return {
+        "currency": currency,
+        "tax_rate": tax_rate,
         "items": lines,
         "subtotal": subtotal,
         "shipping": shipping,
