@@ -17,7 +17,7 @@ the customer to arrange payment and delivery.
 ## Requirements
 
 - Python 3.13 (3.12+ should work)
-- Node.js 20 or newer (developed on Node 24)
+- Node.js 24 (the version in `frontend/.nvmrc`, which CI uses; 20 or newer should work)
 
 ## Run it locally
 
@@ -162,7 +162,30 @@ cd backend && UPDATE_SNAPSHOTS=1 venv/bin/python manage.py test products.test_qu
 cd frontend && npm test
 ```
 
-Lint the frontend with `npm run lint`, and check a production build with `npm run build`.
+Lint the frontend with `npm run lint` (warnings fail it too), and check a production build
+with `npm run build`.
+
+### Continuous integration
+
+Every push runs `.github/workflows/ci.yml` on GitHub Actions. You can also start it by hand
+from the Actions tab. Its checks are:
+
+- **backend (sqlite)** and **backend (postgres)**: `manage.py check`, no missing migrations
+  (`makemigrations --check --dry-run`), and all backend tests. They run once on SQLite and
+  once on Postgres 17, the database production uses. Python 3.13, with `DJANGO_DEBUG=True`
+  as locally. Production settings are tested separately with debug off.
+- **frontend**: `npm ci`, lint, tests and a production build, on the Node version in
+  `frontend/.nvmrc`.
+
+To run what CI runs before pushing:
+
+```bash
+cd backend && venv/bin/python manage.py check && venv/bin/python manage.py makemigrations --check --dry-run && venv/bin/python manage.py test products
+```
+
+```bash
+cd frontend && npm run lint && npm test && npm run build
+```
 
 ## Environment variables
 
