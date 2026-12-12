@@ -1,1 +1,18 @@
+# macOS
 .DS_Store
+
+# Local databases and backups
+db.sqlite3*
+
+# Python virtualenvs
+venv/
+.venv/
+
+# Secrets (keep the example file)
+.env
+.env.*
+!.env.example
+
+# Node / Next.js
+node_modules/
+.next/
