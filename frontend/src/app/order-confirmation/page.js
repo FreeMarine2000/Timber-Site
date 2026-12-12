@@ -3,12 +3,30 @@
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useEffect, useState, useMemo, Suspense } from 'react';
+import SiteHeader from '@/components/SiteHeader';
+import { useCurrency } from '@/Context/CurrencyContext';
+import { apiErrorMessage, getOrder } from '@/lib/api';
 
 function OrderConfirmationContent() {
   const searchParams = useSearchParams();
   const reference = searchParams.get('ref');
   const [showTick, setShowTick] = useState(false);
   const [isMounted, setIsMounted] = useState(false);
+  const [order, setOrder] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const { formatMoney } = useCurrency();
+
+  // Show what the server actually saved, not what the browser estimated.
+  useEffect(() => {
+    if (!reference) return undefined;
+    let active = true;
+    getOrder(reference)
+      .then((data) => { if (active) setOrder(data); })
+      .catch((error) => {
+        if (active) setLoadError(apiErrorMessage(error, 'We could not load this order.'));
+      });
+    return () => { active = false; };
+  }, [reference]);
 
   useEffect(() => {
     // 1. Wrap in setTimeout(..., 0) to make it asynchronous
@@ -53,7 +71,8 @@ function OrderConfirmationContent() {
 
   return (
     <div className="min-h-screen bg-[#F9F6F0] dark:bg-stone-950 text-stone-900 dark:text-stone-100 transition-colors duration-500">
-      <main className="relative max-w-3xl mx-auto px-6 py-20 text-center">
+      <SiteHeader />
+      <main className="relative max-w-3xl mx-auto px-6 py-16 text-center">
         {/* Confetti Layer */}
         <div className="pointer-events-none absolute inset-0 overflow-hidden confetti-layer" aria-hidden="true">
           {confettiPieces.map((piece, index) => (
@@ -90,10 +109,36 @@ function OrderConfirmationContent() {
           </div>
         </div>
 
-        <h1 className="text-4xl md:text-5xl font-serif mb-4">Order confirmed.</h1>
+        <h1 className="text-4xl md:text-5xl font-serif mb-4">{reference ? 'Order received.' : 'Thank you.'}</h1>
         <p className="text-stone-600 dark:text-stone-400 mb-6">
-          Your hardwoods are queued for milling. We will email you once the slabs are staged for pickup.
+          {order?.email
+            ? <>We emailed a copy to <span className="font-semibold text-stone-900 dark:text-white">{order.email}</span>. We will confirm stock and contact you to arrange payment and delivery.</>
+            : 'We will confirm stock and contact you to arrange payment and delivery.'}
         </p>
+
+        {order && (
+          <section className="mx-auto mb-10 max-w-lg text-left bg-white dark:bg-stone-900/70 border border-stone-200/70 dark:border-stone-800 rounded-2xl p-6 shadow-lg">
+            <h2 className="text-lg font-serif mb-3">Order summary</h2>
+            <ul className="divide-y divide-stone-200 dark:divide-stone-800 text-sm">
+              {order.items.map((item, i) => (
+                <li key={i} className="py-2 flex justify-between gap-4">
+                  <span>
+                    {item.quantity} × {item.name}
+                    {item.board_feet && <span className="block text-xs text-stone-500">{item.board_feet} board ft</span>}
+                  </span>
+                  <span className="font-medium whitespace-nowrap">{formatMoney(item.line_total, order.currency)}</span>
+                </li>
+              ))}
+            </ul>
+            <dl className="mt-3 pt-3 border-t border-stone-200 dark:border-stone-800 space-y-1 text-sm">
+              <div className="flex justify-between"><dt className="text-stone-500">Subtotal</dt><dd>{formatMoney(order.subtotal, order.currency)}</dd></div>
+              <div className="flex justify-between"><dt className="text-stone-500">Shipping</dt><dd>{formatMoney(order.shipping, order.currency)}</dd></div>
+              <div className="flex justify-between"><dt className="text-stone-500">Tax</dt><dd>{formatMoney(order.tax, order.currency)}</dd></div>
+              <div className="flex justify-between text-base font-bold pt-1"><dt>Total</dt><dd>{formatMoney(order.total, order.currency)}</dd></div>
+            </dl>
+          </section>
+        )}
+        {loadError && <p className="mb-8 text-sm text-red-600 dark:text-red-400">{loadError}</p>}
 
         {/* Log Cutting Video */}
         <div className="mx-auto mb-8 w-full max-w-lg">
@@ -123,10 +168,10 @@ function OrderConfirmationContent() {
             Back to home
           </Link>
           <Link
-            href="/cart"
+            href="/account"
             className="inline-flex items-center justify-center rounded-lg border border-stone-300 dark:border-stone-700 px-6 py-3 font-medium text-stone-700 dark:text-stone-200 hover:border-stone-500 hover:text-stone-900 dark:hover:text-white transition-colors"
           >
-            View cart
+            Your orders
           </Link>
         </div>
       </main>

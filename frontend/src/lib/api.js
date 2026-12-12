@@ -123,17 +123,6 @@ export const getMe = async () => {
   return response.data;
 };
 
-// Legacy order call, still used by the old cart page until checkout is rewritten.
-export const createOrderSnapshot = async (payload, location = {}) => {
-  const headers = {};
-  if (location.countryCode) headers['X-Country-Code'] = location.countryCode;
-  if (location.timezone) headers['X-Timezone'] = location.timezone;
-  if (location.locale) headers['X-Locale'] = location.locale;
-
-  const response = await api.post('/orders/', payload, { headers });
-  return response.data;
-};
-
 // --- Currency ---
 export const getLocationCurrency = async (location = {}) => {
   const headers = {};
