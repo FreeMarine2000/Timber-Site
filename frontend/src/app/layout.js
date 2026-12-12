@@ -13,7 +13,8 @@ const playfair = Playfair_Display({
 });
 
 export const metadata = {
-  title: "TimberCraft | Premium Woodwork",
+  // Pages set their own title (in their layout.js); it appears as "Title | TimberCraft".
+  title: { default: "TimberCraft | Premium Woodwork", template: "%s | TimberCraft" },
   description: "Handcrafted timber for the modern home.",
 };
 
