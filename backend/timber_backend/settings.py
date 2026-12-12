@@ -102,6 +102,22 @@ AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
 ]
 
+# --- Cache (rate-limit counters) --------------------------------------------
+
+# Rate limits count requests in the cache. The default, "locmem", keeps a
+# separate count in each server process. "db" shares counts between processes
+# and needs `python manage.py createcachetable` once.
+CACHE_BACKEND = config("CACHE_BACKEND", default="locmem")
+if CACHE_BACKEND == "db":
+    CACHES = {"default": {
+        "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+        "LOCATION": "django_cache",
+    }}
+elif CACHE_BACKEND == "locmem":
+    CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+else:
+    raise ImproperlyConfigured('CACHE_BACKEND must be "locmem" or "db".')
+
 # --- Internationalisation ---------------------------------------------------
 
 LANGUAGE_CODE = 'en-us'
@@ -147,10 +163,8 @@ CORS_ALLOW_HEADERS = (
 CORS_EXPOSE_HEADERS = ["Retry-After"]
 # Origins allowed to make unsafe (POST, ...) requests with the session cookie:
 # the frontend, plus the API's own origin for the admin. With scheme.
-# Defaults to the CORS origins.
-CSRF_TRUSTED_ORIGINS = config(
-    "CSRF_TRUSTED_ORIGINS", default=",".join(CORS_ALLOWED_ORIGINS), cast=Csv()
-)
+# Defaults to the CORS origins, also when set but empty.
+CSRF_TRUSTED_ORIGINS = config("CSRF_TRUSTED_ORIGINS", default="", cast=Csv()) or list(CORS_ALLOWED_ORIGINS)
 
 # --- Session and CSRF cookies -----------------------------------------------
 
@@ -180,6 +194,9 @@ REST_FRAMEWORK = {
     ],
     # JSON only: an HTML form on another site cannot post to the API.
     'DEFAULT_PARSER_CLASSES': ['rest_framework.parsers.JSONParser'],
+    # How many proxies sit in front and append to X-Forwarded-For (1 on Render).
+    # Rate limits key on the client address; with 0 the socket address is used.
+    'NUM_PROXIES': config("NUM_PROXIES", default=0, cast=int),
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticatedOrReadOnly',
     ],
@@ -187,7 +204,15 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_RATES': {
         'orders': '20/hour',
         'quotes': '120/min',
-        'auth': '10/min',
+        # Accounts (see products/throttles.py). Per client address:
+        'auth': '10/min',               # sign-up, email verification
+        'login': '10/min',
+        'password_reset': '5/hour',     # asking for a reset email
+        'password_reset_confirm': '10/hour',
+        'verify_resend': '3/hour',      # per signed-in account
+        # Per email address, whatever the client:
+        'login_email': '20/hour',
+        'password_reset_email': '3/hour',
     },
 }
 

@@ -23,6 +23,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from .throttles import LoginEmailThrottle, PasswordResetEmailThrottle
 from .tokens import email_verification_token
 
 from .emails import send_account_email
@@ -93,6 +94,9 @@ class RegisterView(PublicAuthView):
 
 
 class LoginView(PublicAuthView):
+    throttle_scope = 'login'
+    throttle_classes = [ScopedRateThrottle, LoginEmailThrottle]
+
     def post(self, request):
         serializer = LoginSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -147,6 +151,9 @@ LINK_INVALID = "This link is invalid or has expired. Ask for a new one."
 class PasswordResetRequestView(PublicAuthView):
     """Email a reset link. The answer is the same whether or not the account exists."""
 
+    throttle_scope = 'password_reset'
+    throttle_classes = [ScopedRateThrottle, PasswordResetEmailThrottle]
+
     def post(self, request):
         serializer = PasswordResetRequestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -170,6 +177,8 @@ class PasswordResetConfirmView(PublicAuthView):
     Changing the password changes the hash the token was made from, so the
     link stops working, and every existing session of the account ends.
     """
+
+    throttle_scope = 'password_reset_confirm'
 
     def post(self, request):
         serializer = PasswordResetConfirmSerializer(data=request.data)
@@ -215,7 +224,7 @@ class ResendVerificationView(APIView):
 
     permission_classes = [permissions.IsAuthenticated]
     throttle_classes = [ScopedRateThrottle]
-    throttle_scope = 'auth'
+    throttle_scope = 'verify_resend'
 
     def post(self, request):
         if AccountProfile.for_user(request.user).email_verified:

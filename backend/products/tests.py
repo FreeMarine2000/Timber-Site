@@ -500,6 +500,59 @@ class EmailVerificationTests(BaseCase):
         self.assertTrue(AccountProfile.for_user(old).email_verified)
 
 
+class AccountRateLimitTests(BaseCase):
+    def setUp(self):
+        super().setUp()
+        get_user_model().objects.create_user(
+            username="asha@example.com", email="asha@example.com", password="sawdust-and-glue-42",
+        )
+
+    def login(self, email="asha@example.com", ip="10.0.0.1"):
+        return self.client.post(
+            "/api/auth/login/", {"email": email, "password": "wrong-guess"}, format="json", REMOTE_ADDR=ip,
+        )
+
+    def test_login_is_limited_per_client(self):
+        codes = [self.login(email=f"user{i}@example.com").status_code for i in range(11)]
+        self.assertEqual(codes[:10], [400] * 10)
+        self.assertEqual(codes[10], 429)
+        self.assertEqual(self.login(ip="10.0.0.2").status_code, 400)  # another client is unaffected
+
+    def test_login_is_limited_per_account_across_clients(self):
+        codes = [self.login(ip=f"10.0.1.{i}").status_code for i in range(21)]
+        self.assertEqual(codes[-1], 429)
+        self.assertEqual(self.login(email="other@example.com", ip="10.0.2.1").status_code, 400)
+
+    def test_reset_emails_are_limited_per_address(self):
+        for i in range(4):
+            response = self.client.post(
+                "/api/auth/password-reset/", {"email": "asha@example.com"}, format="json", REMOTE_ADDR=f"10.0.3.{i}",
+            )
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(len(mail.outbox), 3)
+
+    def test_reset_requests_and_confirms_are_limited_per_client(self):
+        reset = [self.client.post("/api/auth/password-reset/", {"email": f"u{i}@example.com"}, format="json").status_code
+                 for i in range(6)]
+        self.assertEqual(reset[-1], 429)
+        confirm = [self.client.post(
+            "/api/auth/password-reset/confirm/", {"uid": "x", "token": "y", "password": "z"}, format="json",
+        ).status_code for _ in range(11)]
+        self.assertEqual(confirm[-1], 429)
+
+    def test_resend_is_limited_per_account(self):
+        user = get_user_model().objects.create_user(username="new@example.com", email="new@example.com", password="x")
+        self.client.force_login(user)
+        codes = [self.client.post("/api/auth/verify-email/resend/").status_code for _ in range(4)]
+        self.assertEqual(codes, [200, 200, 200, 429])
+
+    def test_rate_limit_tells_the_client_when_to_retry(self):
+        for _ in range(11):
+            response = self.login()
+        self.assertEqual(response.status_code, 429)
+        self.assertIn("Retry-After", response.headers)
+
+
 class CurrencyTests(BaseCase):
     def test_species_endpoint(self):
         response = self.client.get("/api/species/")
@@ -645,7 +698,10 @@ class SettingsFromEnvironmentTests(SimpleTestCase):
         "import json, django; from django.conf import settings; django.setup(); "
         "print(json.dumps({'debug': settings.DEBUG, 'ssl': settings.SECURE_SSL_REDIRECT, "
         "'hsts': settings.SECURE_HSTS_SECONDS, 'cookie': settings.SESSION_COOKIE_SECURE, "
-        "'db': settings.DATABASES['default']['ENGINE'], 'csrf': settings.CSRF_TRUSTED_ORIGINS}))"
+        "'db': settings.DATABASES['default']['ENGINE'], 'csrf': settings.CSRF_TRUSTED_ORIGINS, "
+        "'cors': settings.CORS_ALLOWED_ORIGINS, 'cookie_domain': settings.SESSION_COOKIE_DOMAIN, "
+        "'cache': settings.CACHES['default']['BACKEND'], "
+        "'proxies': settings.REST_FRAMEWORK['NUM_PROXIES']}))"
     )
 
     def load(self, **env):
@@ -677,6 +733,24 @@ class SettingsFromEnvironmentTests(SimpleTestCase):
         self.assertGreater(loaded["hsts"], 0)
         self.assertEqual(loaded["db"], "django.db.backends.postgresql")
         self.assertEqual(loaded["csrf"], ["https://api.example.com"])
+
+    def test_frontend_on_a_subdomain(self):
+        result = self.load(
+            DJANGO_DEBUG="False",
+            DJANGO_SECRET_KEY="test-only-not-a-real-key-" + "x" * 40,
+            CORS_ALLOWED_ORIGINS="https://example.com,https://www.example.com",
+            CSRF_TRUSTED_ORIGINS="",
+            SESSION_COOKIE_DOMAIN="",
+            CACHE_BACKEND="db",
+            NUM_PROXIES="1",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        loaded = json.loads(result.stdout)
+        self.assertEqual(loaded["csrf"], loaded["cors"])  # trusted origins default to the frontend's
+        self.assertIsNone(loaded["cookie_domain"])  # host-only cookie on the API
+        self.assertTrue(loaded["cookie"])
+        self.assertEqual(loaded["cache"], "django.core.cache.backends.db.DatabaseCache")
+        self.assertEqual(loaded["proxies"], 1)
 
     def test_development_boots_without_secret_key(self):
         result = self.load(DJANGO_DEBUG="True", DJANGO_SECRET_KEY="", DATABASE_URL="")
