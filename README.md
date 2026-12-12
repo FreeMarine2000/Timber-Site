@@ -31,7 +31,7 @@ python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-python manage.py migrate
+python manage.py migrate                 # again after every pull
 python manage.py refresh_exchange_rate   # stores today's USD -> INR rate
 python manage.py createsuperuser         # optional: for the admin at /admin/
 python manage.py runserver
@@ -79,6 +79,28 @@ exits with an error and the stored rate is kept. A rate older than the max age i
 used but marked stale, and the cart says so. With no stored rate, INR prices are
 unavailable and the site shows USD. In production, run the command on a schedule (for
 example a daily Render cron job).
+
+## Orders, statuses and stock
+
+- **Statuses.** An order is *received* when placed, then *confirmed*, *ready* and
+  *completed*. It can be *cancelled* until it is completed. Completed and cancelled are
+  final. The allowed changes are `OrderSnapshot.TRANSITIONS` in `products/models.py`.
+- **Changing a status.** In the admin, open *Order snapshots*, tick the orders and choose
+  *Mark confirmed*, *Mark ready*, *Mark completed* or *Cancel order*. Orders the change
+  does not apply to are skipped with a warning. The status can't be edited on the order form,
+  and orders can't be deleted: cancel them instead. Each order page lists its changes
+  (who, when, whether the email went out). In code, use
+  `order.transition_to(status, by=user, note="...")`. Writing `status` directly (for example
+  `queryset.update(status=...)`) skips the checks, the history, the emails and the stock.
+- **Emails.** Each change to confirmed, ready, completed or cancelled emails the customer
+  (blind-copied to `ORDER_NOTIFY_EMAIL`), with a link to the order page and the change's note
+  if there is one. A mail failure never undoes the change.
+- **Stock.** Each product's stock is the number of units left to sell. Placing an order
+  takes stock for its products, all or nothing; if any product is short, the order is
+  refused and the cart shows how many are left. Cancelling gives the stock back; completing
+  keeps it taken. Custom cuts and logs are cut to order and have no stock. Orders placed
+  before stock tracking hold no stock, so cancelling them returns none. Restock by editing
+  the product's stock in the admin.
 
 ## Accounts and sign-in
 
@@ -192,6 +214,7 @@ backend/
   products/                    models, pricing, money, exchange rates, API views, emails, tests
   products/auth_views.py       sign-up, sign-in, verification, password reset
   products/throttles.py        rate limits for the account endpoints
+  products/stock.py            taking and returning product stock
 frontend/
   src/app/                     pages (Next.js app router)
   src/components/              configurator, header, shared layout
