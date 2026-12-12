@@ -30,13 +30,14 @@ source venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
 python manage.py migrate
-python manage.py createsuperuser   # optional: for the admin at /admin/
+python manage.py refresh_exchange_rate   # stores today's USD -> INR rate
+python manage.py createsuperuser         # optional: for the admin at /admin/
 python manage.py runserver
 ```
 
 The example `.env` is enough to boot: debug mode, SQLite (`backend/db.sqlite3`) and emails
-printed to the console. Migrations seed ten wood species with placeholder prices; set real
-prices in the Django admin.
+printed to the console. Without `refresh_exchange_rate` the site still works, but shows
+prices in USD only.
 
 ### Frontend (http://localhost:3000)
 
@@ -47,10 +48,47 @@ cp .env.example .env.local
 npm run dev
 ```
 
+## Prices
+
+The backend is the only place prices are worked out. The frontend sends the cart (or the
+calculator's cut list, or the configurator's design) to `POST /api/orders/quote/` and shows
+what comes back; it never calculates a price itself. Every amount on the wire is
+`{"amount": "12.34", "currency": "INR"}`, an exact decimal string.
+
+All prices live in the database and are edited in the Django admin (`/admin/`):
+
+- **Wood species:** price per board foot (USD) for custom cuts.
+- **Products:** price per unit (USD) for stock items.
+- **Shipping rules:** a USD amount, optionally from a minimum order subtotal. The first
+  active rule (by sort order) that matches is charged; with none, orders are refused rather
+  than shipped free.
+- **Pricing settings:** the tax rate (charged on the subtotal) and how many hours the
+  exchange rate may age before it is shown as stale.
+
+Migrations seed the values used so far: placeholder species prices, $18 flat shipping and 7%
+tax. Catalogue prices are in USD and converted per line for customers shown INR.
+
+### Exchange rate
+
+The USD -> INR rate is stored in the database and only `python manage.py
+refresh_exchange_rate` updates it. Requests never fetch it. If the refresh fails, the command
+exits with an error and the stored rate is kept. A rate older than the max age is still
+used but marked stale, and the cart says so. With no stored rate, INR prices are
+unavailable and the site shows USD. In production, run the command on a schedule (for
+example a daily Render cron job).
+
 ## Tests
 
 ```bash
 cd backend && venv/bin/python manage.py test products
+```
+
+`products/test_quote_snapshots.py` pins the exact prices of a few known carts against the
+JSON files in `products/snapshots/`. After a deliberate price change, regenerate them and
+review the diff:
+
+```bash
+cd backend && UPDATE_SNAPSHOTS=1 venv/bin/python manage.py test products.test_quote_snapshots
 ```
 
 ```bash
@@ -101,10 +139,10 @@ production configuration with `python manage.py check --deploy`.
 ```
 backend/
   timber_backend/settings.py   all settings, driven by environment variables
-  products/                    models, pricing, API views, emails, tests
+  products/                    models, pricing, money, exchange rates, API views, emails, tests
 frontend/
   src/app/                     pages (Next.js app router)
   src/components/              configurator, header, shared layout
   src/Context/                 cart, currency and auth state
-  src/lib/                     API client, pricing mirror, helpers and their tests
+  src/lib/                     API client, quotes, money formatting, board-foot geometry, tests
 ```
