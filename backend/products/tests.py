@@ -57,7 +57,7 @@ class BaseCase(APITestCase):
         category = Category.objects.create(name="Planks", slug="planks")
         self.oak = Product.objects.create(
             name="Oak Planks", slug="oak-planks", category=category,
-            wood_type="hardwood", description="x", price=Decimal("125.00"), stock=5,
+            wood_type="hardwood", description="x", price=Decimal("125.00"), stock=1000,
         )
         self.odd = Product.objects.create(
             name="Odd Price", slug="odd", category=category,
@@ -710,6 +710,91 @@ class OrderStatusEmailTests(BaseCase):
         with self.assertRaises(InvalidTransition):
             self.move(order, S.COMPLETED)
         self.assertEqual(mail.outbox, [])
+
+
+class StockTests(BaseCase):
+    def setUp(self):
+        super().setUp()
+        Product.objects.filter(pk=self.oak.pk).update(stock=5)
+        Product.objects.filter(pk=self.odd.pk).update(stock=2)
+
+    def stock(self, product):
+        product.refresh_from_db()
+        return product.stock
+
+    def test_an_order_takes_stock(self):
+        response = self.order([{"product_id": self.oak.id, "quantity": 3}])
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(self.stock(self.oak), 2)
+        self.assertTrue(OrderSnapshot.objects.get().stock_reserved)
+
+    def test_the_same_product_on_two_lines_is_totalled(self):
+        response = self.order([{"product_id": self.oak.id, "quantity": 3}, {"product_id": self.oak.id, "quantity": 3}])
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["available"], 5)
+        self.assertEqual(self.stock(self.oak), 5)
+
+    def test_one_short_line_takes_nothing(self):
+        response = self.order([{"product_id": self.oak.id, "quantity": 2}, {"product_id": self.odd.id, "quantity": 3}])
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["code"], "out_of_stock")
+        self.assertIn("Only 2 of Odd Price left", response.data["detail"])
+        self.assertEqual((self.stock(self.oak), self.stock(self.odd)), (5, 2))
+        self.assertEqual(OrderSnapshot.objects.count(), 0)
+        self.assertEqual(len(mail.outbox), 0)
+
+    def test_sold_out(self):
+        self.assertEqual(self.order([{"product_id": self.odd.id, "quantity": 2}]).status_code, 201)
+        response = self.order([{"product_id": self.odd.id}])
+        self.assertEqual(response.status_code, 409)
+        self.assertIn("out of stock", response.data["detail"])
+
+    def test_cancelling_returns_stock_once(self):
+        self.order([{"product_id": self.oak.id, "quantity": 4}])
+        order = OrderSnapshot.objects.get()
+        order.transition_to(S.CONFIRMED)
+        self.assertEqual(self.stock(self.oak), 1)
+        order.transition_to(S.CANCELLED)
+        self.assertEqual(self.stock(self.oak), 5)
+        order.refresh_from_db()
+        self.assertFalse(order.stock_reserved)
+
+    def test_completing_keeps_stock_taken(self):
+        self.order([{"product_id": self.oak.id, "quantity": 4}])
+        order = OrderSnapshot.objects.get()
+        for status in (S.CONFIRMED, S.READY, S.COMPLETED):
+            order.transition_to(status)
+        self.assertEqual(self.stock(self.oak), 1)
+
+    def test_cancelling_an_order_from_before_stock_tracking_returns_nothing(self):
+        self.order([{"product_id": self.oak.id, "quantity": 4}])
+        order = OrderSnapshot.objects.get()
+        OrderSnapshot.objects.filter(pk=order.pk).update(stock_reserved=False)  # as migrated orders are
+        order.transition_to(S.CANCELLED)
+        self.assertEqual(self.stock(self.oak), 1)
+
+    def test_custom_cuts_and_quotes_take_no_stock(self):
+        custom = {"kind": "custom", "species": "walnut", "pieces": [
+            {"shape": "rect", "length_ft": 2, "width_in": 6, "thickness_in": 1, "quantity": 1}]}
+        quote = self.client.post("/api/orders/quote/", {
+            "currency": "USD", "items": [{"product_id": self.oak.id, "quantity": 9}, custom]}, format="json")
+        self.assertEqual(quote.status_code, 200)  # quotes never fail on stock
+        product_line, custom_line = quote.data["items"]
+        self.assertEqual((product_line["available"], product_line["in_stock"]), (5, False))
+        self.assertEqual((custom_line["available"], custom_line["in_stock"]), (None, True))
+        self.assertEqual(self.order([custom]).status_code, 201)
+        self.assertEqual(self.stock(self.oak), 5)
+
+    def test_unverified_accounts_are_refused_before_stock_is_touched(self):
+        user = get_user_model().objects.create_user(username="new@example.com", email="new@example.com", password="x")
+        self.client.force_login(user)
+        self.assertEqual(self.order([{"product_id": self.oak.id, "quantity": 5}]).status_code, 403)
+        self.assertEqual(self.stock(self.oak), 5)
+
+    def test_stock_cannot_go_negative(self):
+        from django.db import IntegrityError, transaction
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Product.objects.filter(pk=self.oak.pk).update(stock=-1)
 
 
 class CurrencyTests(BaseCase):

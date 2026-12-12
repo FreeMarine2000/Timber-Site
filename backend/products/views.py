@@ -1,3 +1,4 @@
+from django.db import transaction
 from rest_framework import permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -10,6 +11,7 @@ from .fx import RateUnavailable, rate_info
 from .models import AccountProfile, Category, Product, OrderSnapshot, WoodSpecies
 from .money import line_to_wire
 from .pricing import PricingError, price_order
+from .stock import OutOfStock, add_availability, reserve_stock
 from .serializers import (
     CategorySerializer,
     OrderCreateSerializer,
@@ -125,16 +127,26 @@ class OrderViewSet(viewsets.GenericViewSet):
         items = data.pop('items')
         priced, rate = price_items_or_400(items, data['currency'])
 
-        order = OrderSnapshot.objects.create(
-            user=request.user if request.user.is_authenticated else None,
-            payload={"items": priced["items"]},
-            subtotal=priced["subtotal"].amount,
-            shipping=priced["shipping"].amount,
-            tax=priced["tax"].amount,
-            total=priced["total"].amount,
-            exchange_rate=rate.rate,
-            **data,
-        )
+        try:
+            with transaction.atomic():
+                reserve_stock(priced["items"])
+                order = OrderSnapshot.objects.create(
+                    user=request.user if request.user.is_authenticated else None,
+                    payload={"items": priced["items"]},
+                    subtotal=priced["subtotal"].amount,
+                    shipping=priced["shipping"].amount,
+                    tax=priced["tax"].amount,
+                    total=priced["total"].amount,
+                    exchange_rate=rate.rate,
+                    stock_reserved=True,
+                    **data,
+                )
+        except OutOfStock as exc:
+            return Response(
+                {"detail": str(exc), "code": "out_of_stock", "product_id": exc.product.pk,
+                 "available": exc.available},
+                status=status.HTTP_409_CONFLICT,
+            )
         email_sent = send_order_received_email(order)
         body = OrderDetailSerializer(order).data
         body["email_sent"] = email_sent
@@ -154,7 +166,7 @@ class OrderViewSet(viewsets.GenericViewSet):
         currency = serializer.validated_data['currency']
         priced, rate = price_items_or_400(serializer.validated_data['items'], currency)
         return Response({
-            "items": [line_to_wire(line, currency) for line in priced["items"]],
+            "items": add_availability([line_to_wire(line, currency) for line in priced["items"]]),
             "subtotal": priced["subtotal"].as_json(),
             "shipping": priced["shipping"].as_json(),
             "tax": priced["tax"].as_json(),

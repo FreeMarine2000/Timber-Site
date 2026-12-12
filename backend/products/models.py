@@ -32,7 +32,8 @@ class Product(models.Model):
     description = models.TextField()
     price = models.DecimalField(max_digits=10, decimal_places=2)
     unit = models.CharField(max_length=50, default='per board foot')
-    stock = models.IntegerField(default=0)
+    # Units left to sell. Orders take stock when placed and return it if cancelled.
+    stock = models.PositiveIntegerField(default=0)
     image = models.ImageField(upload_to='products/', blank=True, null=True)
     is_featured = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -178,6 +179,9 @@ class OrderSnapshot(models.Model):
     currency = models.CharField(max_length=3, choices=Currency.choices, default=Currency.USD)
     # USD -> order currency rate used when the order was priced (1 for USD).
     exchange_rate = models.DecimalField(max_digits=12, decimal_places=6, default=1)
+    # True while this order holds its products' stock. Orders placed before
+    # stock tracking never took any, so cancelling them returns none.
+    stock_reserved = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -210,7 +214,14 @@ class OrderSnapshot(models.Model):
                 changed_by=by if getattr(by, "is_authenticated", False) else None, note=note,
             )
             order.status = status
-            order.save(update_fields=['status'])
+            fields = ['status']
+            if status == OrderSnapshot.Status.CANCELLED and order.stock_reserved:
+                from .stock import release_stock
+
+                release_stock(order.payload.get('items', []) if isinstance(order.payload, dict) else [])
+                order.stock_reserved = False
+                fields.append('stock_reserved')
+            order.save(update_fields=fields)
             change.order = order
             # Only once the change is saved: a rolled-back change sends nothing,
             # and a mail failure never undoes the change.
