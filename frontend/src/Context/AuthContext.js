@@ -1,67 +1,46 @@
 'use client';
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { getMe, getToken, loginAccount, logoutAccount, registerAccount, setToken } from '@/lib/api';
+import { getSession, loginAccount, logoutAccount, registerAccount } from '@/lib/api';
 
 const AuthContext = createContext();
 
+// Who is signed in lives in an httpOnly session cookie; ask the server.
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [status, setStatus] = useState('loading'); // loading | signed-in | signed-out
 
+  const apply = useCallback((account) => {
+    setUser(account || null);
+    setStatus(account ? 'signed-in' : 'signed-out');
+    return account || null;
+  }, []);
+
+  const refresh = useCallback(async () => apply((await getSession()).user), [apply]);
+
   useEffect(() => {
     let active = true;
-    if (!getToken()) {
-      setStatus('signed-out'); // eslint-disable-line react-hooks/set-state-in-effect -- reading browser storage after mount
-      return undefined;
-    }
-    getMe()
-      .then((me) => {
-        if (!active) return;
-        if (getToken()) {
-          setUser(me);
-          setStatus('signed-in');
-        } else {
-          setStatus('signed-out'); // the token had expired
-        }
-      })
-      .catch(() => {
-        if (active) setStatus('signed-out');
-      });
+    getSession()
+      .then(({ user: account }) => { if (active) apply(account); })
+      .catch(() => { if (active) apply(null); });
     return () => { active = false; };
-  }, []);
+  }, [apply]);
 
-  useEffect(() => {
-    const onExpired = () => {
-      setUser(null);
-      setStatus('signed-out');
-    };
-    window.addEventListener('timber-auth-expired', onExpired);
-    return () => window.removeEventListener('timber-auth-expired', onExpired);
-  }, []);
-
-  const finish = useCallback(({ token, user: account }) => {
-    setToken(token);
-    setUser(account);
-    setStatus('signed-in');
-    return account;
-  }, []);
-
-  const login = useCallback(async (credentials) => finish(await loginAccount(credentials)), [finish]);
-  const register = useCallback(async (details) => finish(await registerAccount(details)), [finish]);
+  const login = useCallback(async (credentials) => apply((await loginAccount(credentials)).user), [apply]);
+  const register = useCallback(async (details) => apply((await registerAccount(details)).user), [apply]);
 
   const logout = useCallback(async () => {
     try {
       await logoutAccount();
-    } catch {
-      // Signing out locally is enough if the server cannot be reached.
+    } finally {
+      apply(null);
     }
-    setToken('');
-    setUser(null);
-    setStatus('signed-out');
-  }, []);
+  }, [apply]);
 
-  const value = useMemo(() => ({ user, status, login, register, logout }), [user, status, login, register, logout]);
+  const value = useMemo(
+    () => ({ user, status, login, register, logout, refresh }),
+    [user, status, login, register, logout, refresh],
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

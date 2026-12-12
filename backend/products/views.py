@@ -1,6 +1,4 @@
-from django.contrib.auth import authenticate
 from rest_framework import permissions, status, viewsets
-from rest_framework.authtoken.models import Token
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
@@ -14,14 +12,11 @@ from .money import line_to_wire
 from .pricing import PricingError, price_order
 from .serializers import (
     CategorySerializer,
-    LoginSerializer,
     OrderCreateSerializer,
     OrderDetailSerializer,
     OrderPublicSerializer,
     OrderQuoteSerializer,
     ProductSerializer,
-    RegisterSerializer,
-    UserSerializer,
     WoodSpeciesSerializer,
 )
 
@@ -162,61 +157,6 @@ class OrderViewSet(viewsets.GenericViewSet):
     def mine(self, request):
         orders = OrderSnapshot.objects.filter(user=request.user)[:100]
         return Response(OrderDetailSerializer(orders, many=True).data)
-
-
-class AuthThrottleMixin:
-    throttle_classes = [ScopedRateThrottle]
-    throttle_scope = 'auth'
-
-
-def auth_response(user, status_code=status.HTTP_200_OK):
-    token, _ = Token.objects.get_or_create(user=user)
-    return Response({"token": token.key, "user": UserSerializer(user).data}, status=status_code)
-
-
-class RegisterView(AuthThrottleMixin, APIView):
-    permission_classes = [permissions.AllowAny]
-    authentication_classes = []
-
-    def post(self, request):
-        serializer = RegisterSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        return auth_response(serializer.save(), status.HTTP_201_CREATED)
-
-
-class LoginView(AuthThrottleMixin, APIView):
-    permission_classes = [permissions.AllowAny]
-    authentication_classes = []
-
-    def post(self, request):
-        serializer = LoginSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        user = authenticate(
-            request,
-            username=serializer.validated_data['email'].strip().lower(),
-            password=serializer.validated_data['password'],
-        )
-        if user is None:
-            return Response(
-                {"detail": "Email or password is incorrect."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        return auth_response(user)
-
-
-class LogoutView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
-
-    def post(self, request):
-        Token.objects.filter(user=request.user).delete()
-        return Response(status=status.HTTP_204_NO_CONTENT)
-
-
-class MeView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
-
-    def get(self, request):
-        return Response(UserSerializer(request.user).data)
 
 
 class LocationCurrencyView(APIView):

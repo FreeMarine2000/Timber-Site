@@ -2,7 +2,9 @@
 // Set NEXT_PUBLIC_API_URL in frontend/.env.local (see .env.example). Next.js
 // inlines NEXT_PUBLIC_ values at build time, so changing it needs a rebuild.
 
-export const DEFAULT_API_URL = 'http://127.0.0.1:8000/api';
+// localhost, like the frontend: the session cookie is only sent within one site,
+// and localhost and 127.0.0.1 are different sites.
+export const DEFAULT_API_URL = 'http://localhost:8000/api';
 
 /** Normalise a configured API URL: trim it, drop trailing slashes, fall back to the dev default. */
 export function resolveApiUrl(raw) {

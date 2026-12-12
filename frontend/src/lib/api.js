@@ -5,48 +5,64 @@ const TOKEN_KEY = 'timberToken';
 
 export const api = axios.create({
   baseURL: API_URL,
+  // Send and receive the httpOnly session cookie. JavaScript never sees a
+  // login token; see backend/products/auth_views.py.
+  withCredentials: true,
   headers: {
     'Content-Type': 'application/json',
   },
 });
 
-// --- Login token ---
-export const getToken = () => {
-  try {
-    return localStorage.getItem(TOKEN_KEY) || '';
-  } catch {
-    return '';
-  }
+// --- CSRF ---
+// Unsafe requests (POST, ...) carry a CSRF token in a header. It is not a
+// credential (useless without the cookie) and lives only in memory.
+let csrfToken = '';
+let csrfRequest = null;
+const UNSAFE = new Set(['post', 'put', 'patch', 'delete']);
+
+export const rememberCsrfToken = (token) => {
+  if (token) csrfToken = token;
 };
 
-export const setToken = (token) => {
-  try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
-  } catch {
-    // Storage can be unavailable (private mode); the session then lasts one page.
-  }
+const fetchCsrfToken = () => {
+  csrfRequest ??= api.get('/auth/csrf/')
+    .then((response) => rememberCsrfToken(response.data.csrfToken))
+    .finally(() => { csrfRequest = null; });
+  return csrfRequest;
 };
 
-api.interceptors.request.use((config) => {
-  const token = typeof window !== 'undefined' ? getToken() : '';
-  if (token && !config.skipAuth) config.headers.Authorization = `Token ${token}`;
+api.interceptors.request.use(async (config) => {
+  if (UNSAFE.has((config.method || 'get').toLowerCase())) {
+    if (!csrfToken) await fetchCsrfToken();
+    config.headers['X-CSRFToken'] = csrfToken;
+  }
   return config;
 });
 
-// An expired token makes every request fail with 401, even public ones.
-// Drop it, tell the app, and retry the request once as a guest.
-api.interceptors.response.use(undefined, (error) => {
-  const config = error.config;
-  if (error.response?.status === 401 && config?.headers?.Authorization && !config.retriedAsGuest) {
-    setToken('');
-    if (typeof window !== 'undefined') window.dispatchEvent(new Event('timber-auth-expired'));
-    const headers = { ...config.headers };
-    delete headers.Authorization;
-    return api.request({ ...config, headers, skipAuth: true, retriedAsGuest: true });
+// Every auth response carries the current token (signing in rotates it).
+// A CSRF failure (stale token after signing in elsewhere) refreshes it once.
+api.interceptors.response.use((response) => {
+  rememberCsrfToken(response.data?.csrfToken);
+  return response;
+}, async (error) => {
+  const { config, response } = error;
+  const csrfFailed = response?.status === 403 && /csrf/i.test(response.data?.detail || '');
+  if (csrfFailed && config && !config.csrfRetried) {
+    csrfToken = '';
+    await fetchCsrfToken();
+    return api.request({ ...config, csrfRetried: true });
   }
   return Promise.reject(error);
 });
+
+// Browsers from before sessions still hold a login token in storage: drop it.
+if (typeof window !== 'undefined') {
+  try {
+    localStorage.removeItem('timberToken');
+  } catch {
+    // Storage unavailable: nothing to drop.
+  }
+}
 
 /** Turn an API error into one sentence a customer can read. */
 export const apiErrorMessage = (error, fallback = 'Something went wrong. Please try again.') => {
@@ -105,21 +121,23 @@ export const getMyOrders = async () => {
 };
 
 // --- Accounts ---
+// Each returns { user } (null when signed out); the session itself is a cookie.
 export const registerAccount = async ({ name, email, password }) => {
-  const response = await api.post('/auth/register/', { name, email, password }, { skipAuth: true });
+  const response = await api.post('/auth/register/', { name, email, password });
   return response.data;
 };
 
 export const loginAccount = async ({ email, password }) => {
-  const response = await api.post('/auth/login/', { email, password }, { skipAuth: true });
+  const response = await api.post('/auth/login/', { email, password });
   return response.data;
 };
 
 export const logoutAccount = async () => {
-  await api.post('/auth/logout/');
+  const response = await api.post('/auth/logout/');
+  return response.data;
 };
 
-export const getMe = async () => {
+export const getSession = async () => {
   const response = await api.get('/auth/me/');
   return response.data;
 };

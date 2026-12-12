@@ -14,7 +14,7 @@ from django.core.cache import cache
 from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
-from rest_framework.test import APITestCase
+from rest_framework.test import APIClient, APITestCase
 
 from . import fx
 from .money import Money
@@ -280,8 +280,8 @@ class OrderApiTests(BaseCase):
 
 
 class AccountTests(BaseCase):
-    def register(self, email="asha@example.com", password="sawdust-and-glue-42"):
-        return self.client.post(
+    def register(self, email="asha@example.com", password="sawdust-and-glue-42", client=None):
+        return (client or self.client).post(
             "/api/auth/register/",
             {"name": "Asha", "email": email, "password": password}, format="json",
         )
@@ -290,42 +290,75 @@ class AccountTests(BaseCase):
         response = self.register()
         self.assertEqual(response.status_code, 201, response.data)
         self.assertEqual(response.data["user"]["email"], "asha@example.com")
+        self.assertEqual(self.client.get("/api/auth/me/").data["user"]["name"], "Asha")  # signed in
+        self.client.post("/api/auth/logout/")
 
         self.assertEqual(self.register(email="ASHA@example.com").status_code, 400)  # duplicate
         self.assertEqual(self.register(email="b@example.com", password="123").status_code, 400)  # weak
 
         bad = self.client.post("/api/auth/login/", {"email": "asha@example.com", "password": "wrong"}, format="json")
         self.assertEqual(bad.status_code, 400)
+        self.assertIsNone(self.client.get("/api/auth/me/").data["user"])
         login = self.client.post(
             "/api/auth/login/", {"email": "Asha@Example.com", "password": "sawdust-and-glue-42"}, format="json",
         )
         self.assertEqual(login.status_code, 200, login.data)
+        self.assertEqual(self.client.get("/api/auth/me/").data["user"]["name"], "Asha")
+        self.assertEqual(self.client.post("/api/auth/logout/").status_code, 200)
+        self.assertIsNone(self.client.get("/api/auth/me/").data["user"])
 
-        self.assertEqual(self.client.get("/api/auth/me/").status_code, 401)
-        self.client.credentials(HTTP_AUTHORIZATION=f"Token {login.data['token']}")
-        self.assertEqual(self.client.get("/api/auth/me/").data["name"], "Asha")
-        self.assertEqual(self.client.post("/api/auth/logout/").status_code, 204)
-        self.assertEqual(self.client.get("/api/auth/me/").status_code, 401)
+    def test_no_login_token_reaches_javascript(self):
+        for response in (self.register(), self.client.post(
+            "/api/auth/login/", {"email": "asha@example.com", "password": "sawdust-and-glue-42"}, format="json",
+        )):
+            self.assertNotIn("token", response.data)
+            self.assertIn("csrfToken", response.data)  # not a credential: useless without the cookie
+            session = response.cookies["sessionid"]
+            self.assertTrue(session["httponly"])
+            self.assertEqual(session["samesite"], "Lax")
+        self.assertTrue(self.client.get("/api/auth/csrf/").cookies["csrftoken"]["httponly"])
+
+    def test_signed_in_requests_need_the_csrf_token(self):
+        client = APIClient(enforce_csrf_checks=True)
+        csrf = client.get("/api/auth/csrf/").data["csrfToken"]
+        self.assertEqual(self.register(client=client).status_code, 403)  # sign-up is CSRF-checked too
+        signed_up = client.post(
+            "/api/auth/register/", {"name": "Asha", "email": "asha@example.com", "password": "sawdust-and-glue-42"},
+            format="json", HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(signed_up.status_code, 201)
+        rotated = signed_up.data["csrfToken"]  # login rotates the token
+
+        body = {"items": [{"product_id": self.oak.id}], "currency": "USD", **CUSTOMER}
+        self.assertEqual(client.post("/api/orders/", body, format="json").status_code, 403)
+        self.assertEqual(client.post("/api/orders/", body, format="json", HTTP_X_CSRFTOKEN=rotated).status_code, 201)
+
+    def test_forms_from_other_sites_cannot_post(self):
+        response = self.client.post("/api/auth/login/", {"email": "a@example.com", "password": "x"})  # form-encoded
+        self.assertEqual(response.status_code, 415)
 
     def test_order_history_is_private_to_each_account(self):
-        token_a = self.register("a@example.com").data["token"]
-        token_b = self.register("b@example.com").data["token"]
+        self.register("a@example.com")
+        self.register("b@example.com", client=APIClient())
+        user_a = get_user_model().objects.get(username="a@example.com")
+        user_b = get_user_model().objects.get(username="b@example.com")
+        self.client.logout()
 
         self.order([{"product_id": self.oak.id}])  # guest order
-        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token_a}")
+        self.client.force_login(user_a)
         mine = self.order([{"product_id": self.oak.id, "quantity": 2}]).data["reference"]
 
         history = self.client.get("/api/orders/mine/")
         self.assertEqual([o["reference"] for o in history.data], [mine])
         self.assertIn("address_line1", self.client.get(f"/api/orders/{mine}/").data)
 
-        self.client.credentials(HTTP_AUTHORIZATION=f"Token {token_b}")
+        self.client.force_login(user_b)
         self.assertEqual(self.client.get("/api/orders/mine/").data, [])
         self.assertNotIn("address_line1", self.client.get(f"/api/orders/{mine}/").data)
 
-        self.client.credentials()
-        self.assertEqual(self.client.get("/api/orders/mine/").status_code, 401)
-        get_user_model().objects.get(username="a@example.com").delete()
+        self.client.logout()
+        self.assertEqual(self.client.get("/api/orders/mine/").status_code, 403)
+        user_a.delete()
         self.assertEqual(OrderSnapshot.objects.count(), 2)  # orders outlive accounts
 
 

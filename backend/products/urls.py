@@ -3,14 +3,11 @@ from rest_framework.routers import DefaultRouter
 from .views import (
     CategoryViewSet,
     LocationCurrencyView,
-    LoginView,
-    LogoutView,
-    MeView,
     OrderViewSet,
     ProductViewSet,
-    RegisterView,
     WoodSpeciesViewSet,
 )
+from .auth_views import CsrfView, LoginView, LogoutView, MeView, RegisterView
 
 router = DefaultRouter()
 router.register(r'categories', CategoryViewSet)
@@ -20,6 +17,7 @@ router.register(r'orders', OrderViewSet)
 
 urlpatterns = [
     path('location/currency/', LocationCurrencyView.as_view(), name='location-currency'),
+    path('auth/csrf/', CsrfView.as_view(), name='auth-csrf'),
     path('auth/register/', RegisterView.as_view(), name='auth-register'),
     path('auth/login/', LoginView.as_view(), name='auth-login'),
     path('auth/logout/', LogoutView.as_view(), name='auth-logout'),

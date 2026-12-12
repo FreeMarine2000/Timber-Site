@@ -44,7 +44,6 @@ INSTALLED_APPS = [
 
     # Third party apps
     'rest_framework',
-    'rest_framework.authtoken',
     'corsheaders',
 
     # Our apps
@@ -123,12 +122,21 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 # --- CORS and CSRF ----------------------------------------------------------
 
+# Signing in sets an httpOnly session cookie on the API's host; the frontend
+# sends it with `credentials: include`. The browser only does that when the
+# frontend and API are the same *site* (same registrable domain, e.g.
+# example.com and api.example.com; or localhost on any port), because the
+# cookie is SameSite=Lax. So in development use localhost for both, never
+# localhost for one and 127.0.0.1 for the other.
+
 # Origins (scheme://host[:port]) of the frontend that may call the API.
 CORS_ALLOWED_ORIGINS = config(
     "CORS_ALLOWED_ORIGINS",
-    default="http://localhost:3000,http://127.0.0.1:3000",
+    default="http://localhost:3000",
     cast=Csv(),
 )
+# Let the browser send and receive the session cookie on cross-origin calls.
+CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS = (
     *default_headers,
     "x-country-code",
@@ -137,16 +145,41 @@ CORS_ALLOW_HEADERS = (
 )
 # Let the browser read how long to wait after a rate limit (429).
 CORS_EXPOSE_HEADERS = ["Retry-After"]
-# Origins trusted for unsafe requests that carry the CSRF cookie (the admin,
-# and cookie auth later). Must include the scheme, e.g. https://api.example.com.
-CSRF_TRUSTED_ORIGINS = config("CSRF_TRUSTED_ORIGINS", default="", cast=Csv())
+# Origins allowed to make unsafe (POST, ...) requests with the session cookie:
+# the frontend, plus the API's own origin for the admin. With scheme.
+# Defaults to the CORS origins.
+CSRF_TRUSTED_ORIGINS = config(
+    "CSRF_TRUSTED_ORIGINS", default=",".join(CORS_ALLOWED_ORIGINS), cast=Csv()
+)
+
+# --- Session and CSRF cookies -----------------------------------------------
+
+# Empty means the cookie belongs to the API host alone (api.example.com), which
+# is all the frontend needs. Set ".example.com" only to share it with sibling
+# subdomains.
+SESSION_COOKIE_DOMAIN = config("SESSION_COOKIE_DOMAIN", default="") or None
+CSRF_COOKIE_DOMAIN = config("CSRF_COOKIE_DOMAIN", default="") or None
+# Lax: sent on requests from the same site (the frontend's subdomain), not
+# from other sites. "None" would be needed only if the frontend lived on a
+# different registrable domain, and then requires Secure.
+SESSION_COOKIE_SAMESITE = config("SESSION_COOKIE_SAMESITE", default="Lax")
+CSRF_COOKIE_SAMESITE = config("CSRF_COOKIE_SAMESITE", default="Lax")
+SESSION_COOKIE_HTTPONLY = True
+# JavaScript never reads the CSRF cookie: the frontend gets the token from
+# GET /api/auth/csrf/ and keeps it in memory.
+CSRF_COOKIE_HTTPONLY = True
+SESSION_COOKIE_AGE = config("SESSION_COOKIE_AGE", default=60 * 60 * 24 * 14, cast=int)
 
 # --- REST framework ---------------------------------------------------------
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework.authentication.TokenAuthentication',
+        # The session cookie set at login. DRF checks CSRF on every unsafe
+        # request it authenticates this way.
+        'rest_framework.authentication.SessionAuthentication',
     ],
+    # JSON only: an HTML form on another site cannot post to the API.
+    'DEFAULT_PARSER_CLASSES': ['rest_framework.parsers.JSONParser'],
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticatedOrReadOnly',
     ],
@@ -188,8 +221,8 @@ if config("DJANGO_BEHIND_TLS_PROXY", default=False, cast=bool):
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 SECURE_SSL_REDIRECT = config("DJANGO_SECURE_SSL_REDIRECT", default=not DEBUG, cast=bool)
-SESSION_COOKIE_SECURE = not DEBUG
-CSRF_COOKIE_SECURE = not DEBUG
+SESSION_COOKIE_SECURE = config("SESSION_COOKIE_SECURE", default=not DEBUG, cast=bool)
+CSRF_COOKIE_SECURE = config("CSRF_COOKIE_SECURE", default=not DEBUG, cast=bool)
 # Browsers remember HSTS for this many seconds; start small and raise it once
 # HTTPS is known to work everywhere (e.g. 31536000 for a year).
 SECURE_HSTS_SECONDS = config("DJANGO_SECURE_HSTS_SECONDS", default=0 if DEBUG else 3600, cast=int)
