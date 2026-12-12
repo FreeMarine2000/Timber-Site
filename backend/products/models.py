@@ -1,5 +1,6 @@
 import uuid
 
+from django.conf import settings
 from django.db import models
 
 class Category(models.Model):
@@ -38,19 +39,70 @@ class Product(models.Model):
         return self.name
 
 
+class WoodSpecies(models.Model):
+    """A species offered for custom-cut timber, priced per board foot (USD)."""
+
+    key = models.SlugField(unique=True)
+    name = models.CharField(max_length=100)
+    price_per_board_foot = models.DecimalField(max_digits=8, decimal_places=2)
+    color = models.CharField(max_length=7, default='#c19a6b')
+    roughness = models.FloatField(default=0.7)
+    # Parameters for the generated grain texture in the 3D configurator.
+    grain = models.JSONField(default=dict, blank=True)
+    sort_order = models.PositiveIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        verbose_name_plural = "Wood species"
+        ordering = ['sort_order', 'name']
+
+    def __str__(self):
+        return self.name
+
+
 class OrderSnapshot(models.Model):
     class Currency(models.TextChoices):
         USD = 'USD', 'USD'
         INR = 'INR', 'INR'
 
+    class Status(models.TextChoices):
+        RECEIVED = 'received', 'Received'
+        CONFIRMED = 'confirmed', 'Confirmed'
+        READY = 'ready', 'Ready'
+        COMPLETED = 'completed', 'Completed'
+        CANCELLED = 'cancelled', 'Cancelled'
+
     reference = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='orders',
+    )
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.RECEIVED)
+    customer_name = models.CharField(max_length=150, blank=True)
+    email = models.EmailField(blank=True)
+    phone = models.CharField(max_length=30, blank=True)
+    address_line1 = models.CharField(max_length=200, blank=True)
+    address_line2 = models.CharField(max_length=200, blank=True)
+    city = models.CharField(max_length=100, blank=True)
+    state = models.CharField(max_length=100, blank=True)
+    postal_code = models.CharField(max_length=20, blank=True)
+    country = models.CharField(max_length=100, blank=True)
+    # {"items": [...]} with every line priced by the server (see pricing.py).
     payload = models.JSONField()
-    subtotal = models.DecimalField(max_digits=10, decimal_places=2)
-    shipping = models.DecimalField(max_digits=10, decimal_places=2)
-    tax = models.DecimalField(max_digits=10, decimal_places=2)
-    total = models.DecimalField(max_digits=10, decimal_places=2)
+    subtotal = models.DecimalField(max_digits=12, decimal_places=2)
+    shipping = models.DecimalField(max_digits=12, decimal_places=2)
+    tax = models.DecimalField(max_digits=12, decimal_places=2)
+    total = models.DecimalField(max_digits=12, decimal_places=2)
     currency = models.CharField(max_length=3, choices=Currency.choices, default=Currency.USD)
+    # USD -> order currency rate used when the order was priced (1 for USD).
+    exchange_rate = models.DecimalField(max_digits=12, decimal_places=6, default=1)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
 
     def __str__(self):
         return f"Order {self.reference}"
