@@ -135,6 +135,8 @@ CORS_ALLOW_HEADERS = (
     "x-timezone",
     "x-locale",
 )
+# Let the browser read how long to wait after a rate limit (429).
+CORS_EXPOSE_HEADERS = ["Retry-After"]
 # Origins trusted for unsafe requests that carry the CSRF cookie (the admin,
 # and cookie auth later). Must include the scheme, e.g. https://api.example.com.
 CSRF_TRUSTED_ORIGINS = config("CSRF_TRUSTED_ORIGINS", default="", cast=Csv())

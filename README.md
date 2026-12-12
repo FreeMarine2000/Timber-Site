@@ -61,7 +61,8 @@ All prices live in the database and are edited in the Django admin (`/admin/`):
 - **Products:** price per unit (USD) for stock items.
 - **Shipping rules:** a USD amount, optionally from a minimum order subtotal. The first
   active rule (by sort order) that matches is charged; with none, orders are refused rather
-  than shipped free.
+  than shipped free. Sort orders start at 0, so to put a rule such as "free over $200" ahead
+  of the flat rate, give the flat rate a higher number.
 - **Pricing settings:** the tax rate (charged on the subtotal) and how many hours the
   exchange rate may age before it is shown as stale.
 

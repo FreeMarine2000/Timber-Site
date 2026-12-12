@@ -59,14 +59,9 @@ function CustomDetails({ custom }) {
 // The exchange rate arrives as an exact string ("92.420000"); show it compactly.
 const formatRateNumber = (rate) => new Intl.NumberFormat('en-IN', { maximumFractionDigits: 4 }).format(String(rate));
 
-const formatDate = (iso) => {
-  if (!iso) return 'a while ago';
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso));
-};
-
 export default function CartPage() {
   const { cart, loaded, updateQuantity, removeFromCart, clearCart } = useCart();
-  const { currency, status: currencyStatus, rateStale, rateFetchedAt, unavailableCurrency, formatMoney } = useCurrency();
+  const { currency, status: currencyStatus, unavailableCurrency, formatMoney } = useCurrency();
   const { user, status: authStatus } = useAuth();
   const speciesList = useSpecies();
   const canDraw = useCanDraw();
@@ -85,6 +80,7 @@ export default function CartPage() {
   const priced = useQuote(orderItems, currency, { enabled: loaded && currencyStatus !== 'loading', delay: 250 });
   const quote = priced.quote || priced.lastQuote;
   const quoting = priced.status === 'loading';
+  const quoteFailed = priced.status === 'error'; // then no price is shown at all
   const quoteError = priced.error;
 
   // Restore saved delivery details, then fill gaps from the account.
@@ -212,7 +208,7 @@ export default function CartPage() {
                         </div>
                         <div className="text-right shrink-0">
                           <p className="text-lg font-bold text-stone-900 dark:text-white">
-                            {pricedLine ? money(pricedLine.line_total) : <span className="text-sm font-normal text-stone-400">{quoteError ? 'Unavailable' : 'Pricing…'}</span>}
+                            {pricedLine ? <span className={quoting ? 'opacity-60' : ''}>{money(pricedLine.line_total)}</span> : <span className="text-sm font-normal text-stone-400">{quoteFailed ? 'Unavailable' : 'Pricing…'}</span>}
                           </p>
                           {item.quantity > 1 && (
                             pricedLine && <p className="text-xs text-stone-500">{money(pricedLine.unit_price)} each</p>
@@ -296,11 +292,6 @@ export default function CartPage() {
                   : unavailableCurrency ? `Prices in US dollars: ${unavailableCurrency} prices are not available right now.`
                   : 'Prices in US dollars.'}
               </p>
-              {currency !== 'USD' && (quote?.rate_stale ?? rateStale) && (
-                <p className="text-[11px] text-amber-300 dark:text-amber-700" role="status">
-                  The exchange rate was last updated {formatDate(quote?.rate_fetched_at || rateFetchedAt)} and may be out of date.
-                </p>
-              )}
               {quote ? (
                 <div className={`space-y-4 ${quoting ? 'opacity-60' : ''}`}>
                   <div className="flex items-center justify-between"><span className="text-white/70 dark:text-stone-500">Subtotal</span><span className="font-semibold">{money(quote.subtotal)}</span></div>
@@ -310,10 +301,15 @@ export default function CartPage() {
                   <div className="flex items-center justify-between text-lg"><span className="font-semibold">Total</span><span className="font-bold">{money(quote.total)}</span></div>
                 </div>
               ) : (
-                !quoteError && <p className="text-white/70 dark:text-stone-500">Pricing your cart…</p>
+                !quoteFailed && <p className="text-white/70 dark:text-stone-500">Pricing your cart…</p>
               )}
               {quoting && <p className="text-xs text-white/60 dark:text-stone-500 flex items-center gap-2"><Loader2 className="w-3 h-3 animate-spin" /> Updating prices…</p>}
-              {quoteError && <p className="text-xs text-red-300 dark:text-red-600" role="alert">{quoteError}</p>}
+              {quoteError && (
+                <p className="text-xs text-red-300 dark:text-red-600" role="alert">
+                  {quoteError}{' '}
+                  {quoteFailed && <button type="button" onClick={priced.retry} className="underline underline-offset-2 font-semibold">Try again</button>}
+                </p>
+              )}
             </div>
 
             <button type="submit" disabled={isSubmitting || priced.status !== 'ready'} className="mt-8 w-full inline-flex items-center justify-center gap-2 bg-white text-stone-900 dark:bg-stone-900 dark:text-white py-3 rounded-xl font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors disabled:opacity-60 disabled:cursor-not-allowed">

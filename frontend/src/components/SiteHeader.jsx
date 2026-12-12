@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { Calculator, Moon, ShoppingBag, Sun, UserRound } from 'lucide-react';
 import { useCart } from '@/Context/CartContext';
 import { useAuth } from '@/Context/AuthContext';
+import { useCurrency } from '@/Context/CurrencyContext';
 import { useTheme } from '@/components/Providers';
 
 const NAV = [
@@ -13,11 +14,15 @@ const NAV = [
   { href: '/#stock', label: 'Stock' },
 ];
 
+const formatRateDate = (iso) =>
+  (iso ? new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(iso)) : 'a while ago');
+
 export default function SiteHeader() {
   const pathname = usePathname();
   const { cartCount, loaded } = useCart();
   const { user, status } = useAuth();
   const { darkMode, toggleTheme } = useTheme();
+  const { currency, rateStale, rateFetchedAt } = useCurrency();
 
   return (
     <header className="sticky top-0 z-50 bg-[#FDFCF8]/90 dark:bg-stone-950/90 backdrop-blur-md border-b border-stone-100 dark:border-stone-800 transition-colors duration-500">
@@ -69,6 +74,11 @@ export default function SiteHeader() {
           </Link>
         </div>
       </div>
+      {currency !== 'USD' && rateStale && (
+        <p role="status" className="border-t border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/60 px-4 py-1.5 text-center text-xs text-amber-900 dark:text-amber-200">
+          {currency} prices use the exchange rate from {formatRateDate(rateFetchedAt)}, which may be out of date.
+        </p>
+      )}
     </header>
   );
 }
