@@ -23,7 +23,9 @@ from .models import (
     AccountProfile,
     Category,
     ExchangeRateCache,
+    InvalidTransition,
     OrderSnapshot,
+    OrderStatusChange,
     PricingSettings,
     Product,
     ShippingRule,
@@ -572,6 +574,82 @@ class AccountRateLimitTests(BaseCase):
             response = self.login()
         self.assertEqual(response.status_code, 429)
         self.assertIn("Retry-After", response.headers)
+
+
+S = OrderSnapshot.Status
+
+
+class OrderStatusTests(BaseCase):
+    def setUp(self):
+        super().setUp()
+        self.staff = get_user_model().objects.create_superuser(
+            username="staff@example.com", email="staff@example.com", password="sawdust-and-glue-42",
+        )
+
+    def new_order(self):
+        response = self.order([{"product_id": self.oak.id}])
+        self.assertEqual(response.status_code, 201, response.data)
+        return OrderSnapshot.objects.get(reference=response.data["reference"])
+
+    def test_the_happy_path_is_recorded(self):
+        order = self.new_order()
+        for status in (S.CONFIRMED, S.READY, S.COMPLETED):
+            order.transition_to(status, by=self.staff)
+        order.refresh_from_db()
+        self.assertEqual(order.status, S.COMPLETED)
+        history = list(order.status_changes.values_list("from_status", "to_status", "changed_by"))
+        self.assertEqual(history, [
+            (S.RECEIVED, S.CONFIRMED, self.staff.id),
+            (S.CONFIRMED, S.READY, self.staff.id),
+            (S.READY, S.COMPLETED, self.staff.id),
+        ])
+
+    def test_every_transition_follows_the_table(self):
+        for start in S:
+            for target in S:
+                order = OrderSnapshot.objects.create(
+                    status=start, payload={"items": []}, subtotal=0, shipping=0, tax=0, total=0,
+                )
+                allowed = target in OrderSnapshot.TRANSITIONS[start]
+                with self.subTest(start=start, target=target):
+                    if allowed:
+                        order.transition_to(target)
+                    else:
+                        with self.assertRaises(InvalidTransition):
+                            order.transition_to(target)
+                    order.refresh_from_db()
+                    self.assertEqual(order.status, target if allowed else start)
+        for final in (S.COMPLETED, S.CANCELLED):
+            self.assertEqual(OrderSnapshot.TRANSITIONS[final], set())
+
+    def test_a_stale_copy_cannot_apply_a_second_change(self):
+        order = self.new_order()
+        stale = OrderSnapshot.objects.get(pk=order.pk)
+        order.transition_to(S.CANCELLED)
+        with self.assertRaises(InvalidTransition):
+            stale.transition_to(S.CANCELLED)  # rechecked against the locked row
+        self.assertEqual(OrderStatusChange.objects.filter(order=order).count(), 1)
+
+    def test_admin_changes_status_only_through_actions(self):
+        first, second = self.new_order(), self.new_order()
+        second.transition_to(S.CANCELLED)
+        self.client.force_login(self.staff)
+        response = self.client.post(
+            "/admin/products/ordersnapshot/",
+            {"action": "mark_confirmed", "_selected_action": [first.pk, second.pk]},
+            follow=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        first.refresh_from_db()
+        second.refresh_from_db()
+        self.assertEqual((first.status, second.status), (S.CONFIRMED, S.CANCELLED))
+        messages_text = " ".join(str(m) for m in response.context["messages"])
+        self.assertIn("Mark confirmed: 1 order(s).", messages_text)
+        self.assertIn("Skipped.", messages_text)
+
+        page = self.client.get(f"/admin/products/ordersnapshot/{first.pk}/change/")
+        self.assertNotContains(page, 'name="status"')  # read-only on the form
+        self.assertContains(page, "Confirmed")
 
 
 class CurrencyTests(BaseCase):

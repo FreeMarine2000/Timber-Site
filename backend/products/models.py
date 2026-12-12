@@ -142,6 +142,15 @@ class OrderSnapshot(models.Model):
         COMPLETED = 'completed', 'Completed'
         CANCELLED = 'cancelled', 'Cancelled'
 
+    # The only status changes allowed. Completed and cancelled are final.
+    TRANSITIONS = {
+        Status.RECEIVED: {Status.CONFIRMED, Status.CANCELLED},
+        Status.CONFIRMED: {Status.READY, Status.CANCELLED},
+        Status.READY: {Status.COMPLETED, Status.CANCELLED},
+        Status.COMPLETED: set(),
+        Status.CANCELLED: set(),
+    }
+
     reference = models.UUIDField(default=uuid.uuid4, editable=False, unique=True)
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -176,6 +185,58 @@ class OrderSnapshot(models.Model):
 
     def __str__(self):
         return f"Order {self.reference}"
+
+    def can_transition_to(self, status):
+        return status in self.TRANSITIONS.get(self.status, set())
+
+    def transition_to(self, status, by=None, note=""):
+        """Move the order to `status`, the one way any status changes.
+
+        Locks the row and checks the change against TRANSITIONS, so two
+        people acting on the same order cannot both apply a change. Records
+        an OrderStatusChange. Raises InvalidTransition if it is not allowed.
+        """
+        from django.db import transaction  # local: keeps the import list short
+
+        with transaction.atomic():
+            order = OrderSnapshot.objects.select_for_update().get(pk=self.pk)
+            if not order.can_transition_to(status):
+                raise InvalidTransition(
+                    f"Order {str(order.reference)[:8].upper()} is {order.get_status_display().lower()}; "
+                    f"it cannot become {OrderSnapshot.Status(status).label.lower()}."
+                )
+            change = OrderStatusChange.objects.create(
+                order=order, from_status=order.status, to_status=status,
+                changed_by=by if getattr(by, "is_authenticated", False) else None, note=note,
+            )
+            order.status = status
+            order.save(update_fields=['status'])
+        self.status = status
+        return change
+
+
+class InvalidTransition(Exception):
+    """A status change that OrderSnapshot.TRANSITIONS does not allow."""
+
+
+class OrderStatusChange(models.Model):
+    """One status change of an order: who, when, from what to what."""
+
+    order = models.ForeignKey(OrderSnapshot, on_delete=models.CASCADE, related_name='status_changes')
+    from_status = models.CharField(max_length=12, choices=OrderSnapshot.Status.choices)
+    to_status = models.CharField(max_length=12, choices=OrderSnapshot.Status.choices)
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+',
+    )
+    # Shown to the customer in the status email (e.g. why an order was cancelled).
+    note = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['created_at', 'id']
+
+    def __str__(self):
+        return f"{self.order}: {self.from_status} -> {self.to_status}"
 
 
 class ExchangeRateCache(models.Model):

@@ -1,9 +1,11 @@
-from django.contrib import admin
+from django.contrib import admin, messages
 from .models import (
     AccountProfile,
     Category,
     ExchangeRateCache,
+    InvalidTransition,
     OrderSnapshot,
+    OrderStatusChange,
     PricingSettings,
     Product,
     ShippingRule,
@@ -50,14 +52,55 @@ class ShippingRuleAdmin(admin.ModelAdmin):
     list_editable = ['amount_usd', 'min_subtotal_usd', 'is_active', 'sort_order']
 
 
+class OrderStatusChangeInline(admin.TabularInline):
+    model = OrderStatusChange
+    extra = 0
+    can_delete = False
+    fields = ['created_at', 'from_status', 'to_status', 'changed_by', 'note']
+    readonly_fields = fields
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+def status_action(status, label):
+    """An admin action that moves each selected order to `status`, where allowed."""
+
+    def action(modeladmin, request, queryset):
+        done, skipped = [], []
+        for order in queryset:
+            try:
+                order.transition_to(status, by=request.user)
+                done.append(order)
+            except InvalidTransition as exc:
+                skipped.append(str(exc))
+        if done:
+            modeladmin.message_user(request, f"{label}: {len(done)} order(s).", messages.SUCCESS)
+        for reason in skipped:
+            modeladmin.message_user(request, f"Skipped. {reason}", messages.WARNING)
+
+    action.__name__ = f"mark_{status}"
+    action.short_description = label
+    return action
+
+
 @admin.register(OrderSnapshot)
 class OrderSnapshotAdmin(admin.ModelAdmin):
+    """Status changes only through the actions, so every change follows
+    OrderSnapshot.TRANSITIONS and is recorded."""
+
     list_display = ['reference', 'status', 'customer_name', 'email', 'total', 'currency', 'created_at']
     list_filter = ['status', 'currency']
-    list_editable = ['status']
     search_fields = ['reference', 'email', 'customer_name']
-    readonly_fields = ['reference', 'payload', 'subtotal', 'shipping', 'tax', 'total',
+    readonly_fields = ['reference', 'status', 'payload', 'subtotal', 'shipping', 'tax', 'total',
                        'currency', 'exchange_rate', 'created_at']
+    inlines = [OrderStatusChangeInline]
+    actions = [
+        status_action(OrderSnapshot.Status.CONFIRMED, "Mark confirmed"),
+        status_action(OrderSnapshot.Status.READY, "Mark ready"),
+        status_action(OrderSnapshot.Status.COMPLETED, "Mark completed"),
+        status_action(OrderSnapshot.Status.CANCELLED, "Cancel order"),
+    ]
 
 
 @admin.register(ExchangeRateCache)
