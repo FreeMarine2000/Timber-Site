@@ -1,13 +1,4 @@
-import json
-import logging
-from datetime import timedelta
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from urllib import request as urlrequest
-
-from django.conf import settings
 from django.contrib.auth import authenticate
-from django.core.cache import cache
-from django.utils import timezone
 from rest_framework import permissions, status, viewsets
 from rest_framework.authtoken.models import Token
 from rest_framework.decorators import action
@@ -17,7 +8,8 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from .emails import send_order_received_email
-from .models import Category, Product, OrderSnapshot, ExchangeRateCache, WoodSpecies
+from .fx import RateUnavailable, rate_info
+from .models import Category, Product, OrderSnapshot, WoodSpecies
 from .pricing import PricingError, price_order
 from .serializers import (
     CategorySerializer,
@@ -31,73 +23,6 @@ from .serializers import (
     UserSerializer,
     WoodSpeciesSerializer,
 )
-
-logger = logging.getLogger(__name__)
-
-TWOPLACES = Decimal("0.01")
-SIXPLACES = Decimal("0.000001")
-WEEKLY_REFRESH = timedelta(days=7)
-FX_PAIR = "USD_INR"
-FX_URL = "https://api.frankfurter.dev/v1/latest?base=USD&symbols=INR"
-# After a failed fetch, do not try the network again for this long.
-FX_RETRY_AFTER = 60 * 60
-FX_FAILED_KEY = "fx_usd_inr_fetch_failed"
-
-
-def get_default_usd_to_inr_rate():
-    raw_rate = getattr(settings, "USD_TO_INR_RATE", "83.00")
-    try:
-        rate = Decimal(str(raw_rate))
-    except (InvalidOperation, ValueError):
-        rate = Decimal("83.00")
-
-    if rate <= 0:
-        return Decimal("83.00")
-    return rate
-
-
-def fetch_live_usd_to_inr_rate():
-    req = urlrequest.Request(FX_URL, headers={"User-Agent": "timber-backend/1.0"})
-    with urlrequest.urlopen(req, timeout=5) as response:
-        payload = json.loads(response.read().decode("utf-8"))
-
-    rate = payload.get("rates", {}).get("INR")
-    if rate is None:
-        raise ValueError("INR rate missing in FX response.")
-    return Decimal(str(rate)).quantize(SIXPLACES, rounding=ROUND_HALF_UP)
-
-
-def get_usd_to_inr_rate(force_refresh=False):
-    now = timezone.now()
-    cached = ExchangeRateCache.objects.filter(pair=FX_PAIR).first()
-
-    if not force_refresh and cached and (now - cached.fetched_at) < WEEKLY_REFRESH:
-        return Decimal(cached.rate), False, cached.fetched_at
-
-    if force_refresh or not cache.get(FX_FAILED_KEY):
-        try:
-            live_rate = fetch_live_usd_to_inr_rate()
-            cached, _ = ExchangeRateCache.objects.update_or_create(
-                pair=FX_PAIR, defaults={"rate": live_rate}
-            )
-            return live_rate, True, cached.fetched_at
-        except Exception:
-            # Network errors come in many types (URLError, RemoteDisconnected,
-            # timeouts, bad JSON). Any of them means: use the last known rate.
-            logger.warning("USD/INR rate refresh failed; using the last known rate.", exc_info=True)
-            cache.set(FX_FAILED_KEY, True, FX_RETRY_AFTER)
-
-    if cached:
-        return Decimal(cached.rate), False, cached.fetched_at
-    fallback_rate = get_default_usd_to_inr_rate().quantize(SIXPLACES, rounding=ROUND_HALF_UP)
-    return fallback_rate, False, None
-
-
-def get_effective_rate(currency):
-    if currency == OrderSnapshot.Currency.INR:
-        rate, _, _ = get_usd_to_inr_rate()
-        return rate
-    return Decimal("1")
 
 
 def infer_currency_from_request(request):
@@ -146,10 +71,17 @@ class WoodSpeciesViewSet(viewsets.ReadOnlyModelViewSet):
     pagination_class = None
 
 
-def price_items_or_400(items, currency):
-    rate = get_effective_rate(currency)
+def rate_or_400(currency):
     try:
-        return price_order(items, rate), rate
+        return rate_info(currency)
+    except RateUnavailable as exc:
+        raise ValidationError({"currency": [str(exc)]})
+
+
+def price_items_or_400(items, currency):
+    rate = rate_or_400(currency)
+    try:
+        return price_order(items, rate.rate), rate
     except PricingError as exc:
         raise ValidationError({"items": [str(exc)]})
 
@@ -181,7 +113,7 @@ class OrderViewSet(viewsets.GenericViewSet):
             shipping=priced["shipping"],
             tax=priced["tax"],
             total=priced["total"],
-            exchange_rate=rate,
+            exchange_rate=rate.rate,
             **data,
         )
         email_sent = send_order_received_email(order)
@@ -209,7 +141,7 @@ class OrderViewSet(viewsets.GenericViewSet):
             "tax": str(priced["tax"]),
             "total": str(priced["total"]),
             "currency": currency,
-            "rate": str(rate),
+            **rate.as_json(),
         })
 
     @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
@@ -274,18 +206,24 @@ class MeView(APIView):
 
 
 class LocationCurrencyView(APIView):
+    """Which currency to show this visitor, with the stored rate and its age.
+
+    When the visitor's currency has no stored rate, prices are shown in USD and
+    `unavailable_currency` says which currency could not be offered.
+    """
+
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
-        currency = infer_currency_from_request(request)
-        if currency == OrderSnapshot.Currency.INR:
-            rate, refreshed, fetched_at = get_usd_to_inr_rate()
-            return Response(
-                {
-                    "currency": currency,
-                    "rate": str(rate),
-                    "refreshed": refreshed,
-                    "fetched_at": fetched_at.isoformat() if fetched_at else None,
-                }
-            )
-        return Response({"currency": currency, "rate": "1", "refreshed": False, "fetched_at": None})
+        wanted = infer_currency_from_request(request)
+        try:
+            rate = rate_info(wanted)
+            unavailable = None
+        except RateUnavailable:
+            rate = rate_info(OrderSnapshot.Currency.USD)
+            unavailable = wanted
+        return Response({
+            "currency": rate.currency,
+            **rate.as_json(),
+            "unavailable_currency": unavailable,
+        })

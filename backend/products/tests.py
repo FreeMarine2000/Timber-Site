@@ -2,17 +2,21 @@ import json
 import os
 import subprocess
 import sys
+from datetime import timedelta
 from decimal import Decimal
+from io import StringIO
 from pathlib import Path
 from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
+from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase, override_settings
+from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from . import views
+from . import fx
 from .models import (
     Category,
     ExchangeRateCache,
@@ -44,7 +48,7 @@ CUSTOMER = {
 @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend")
 class BaseCase(APITestCase):
     def setUp(self):
-        cache.clear()  # throttle counters and the FX back-off flag live here
+        cache.clear()  # throttle counters live here
         category = Category.objects.create(name="Planks", slug="planks")
         self.oak = Product.objects.create(
             name="Oak Planks", slug="oak-planks", category=category,
@@ -338,20 +342,67 @@ class CurrencyTests(BaseCase):
         response = self.client.get("/api/location/currency/", HTTP_X_TIMEZONE="Europe/Paris")
         self.assertEqual(response.data["currency"], "USD")
 
-    def test_failed_refresh_falls_back_and_backs_off(self):
-        with mock.patch.object(views, "fetch_live_usd_to_inr_rate", side_effect=ConnectionResetError) as fetch:
-            with self.assertLogs("products.views", level="WARNING"):
-                rate, refreshed, _ = views.get_usd_to_inr_rate()
-            self.assertEqual(rate, Decimal("83.000000"))
-            self.assertFalse(refreshed)
-            views.get_usd_to_inr_rate()
-            self.assertEqual(fetch.call_count, 1)  # second call did not hit the network
 
-    def test_successful_refresh_is_cached(self):
-        with mock.patch.object(views, "fetch_live_usd_to_inr_rate", return_value=Decimal("91.5")) as fetch:
-            self.assertEqual(views.get_usd_to_inr_rate()[0], Decimal("91.5"))
-            self.assertEqual(views.get_usd_to_inr_rate()[0], Decimal("91.5"))
-            self.assertEqual(fetch.call_count, 1)
+
+class ExchangeRateTests(BaseCase):
+    """The rate is stored in the database and refreshed only by a command."""
+
+    def quote_inr(self):
+        return self.client.post("/api/orders/quote/", {
+            "items": [{"product_id": self.oak.id}], "currency": "INR",
+        }, format="json")
+
+    def store_rate(self, rate, age_hours=0):
+        row = ExchangeRateCache.objects.create(pair="USD_INR", rate=Decimal(rate))
+        ExchangeRateCache.objects.filter(pk=row.pk).update(
+            fetched_at=timezone.now() - timedelta(hours=age_hours))
+
+    def test_refresh_command_stores_the_live_rate(self):
+        with mock.patch.object(fx, "fetch_live_usd_to_inr_rate", return_value=Decimal("91.500000")):
+            call_command("refresh_exchange_rate", stdout=StringIO())
+        self.assertEqual(ExchangeRateCache.objects.get(pair="USD_INR").rate, Decimal("91.500000"))
+
+    def test_failed_refresh_fails_loudly_and_keeps_the_stored_rate(self):
+        self.store_rate("90", age_hours=500)
+        before = ExchangeRateCache.objects.get(pair="USD_INR").fetched_at
+        with mock.patch.object(fx, "fetch_live_usd_to_inr_rate", side_effect=ConnectionResetError):
+            with self.assertRaises(CommandError):
+                call_command("refresh_exchange_rate", stdout=StringIO())
+        row = ExchangeRateCache.objects.get(pair="USD_INR")
+        self.assertEqual((row.rate, row.fetched_at), (Decimal("90"), before))
+
+    def test_requests_never_fetch_rates(self):
+        self.store_rate("90")
+        with mock.patch.object(fx, "fetch_live_usd_to_inr_rate", side_effect=AssertionError("network")):
+            response = self.quote_inr()
+            self.client.get("/api/location/currency/", HTTP_X_COUNTRY_CODE="IN")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["rate"], "90.000000")
+        self.assertFalse(response.data["rate_stale"])
+
+    def test_an_old_rate_is_used_but_marked_stale(self):
+        self.store_rate("90", age_hours=PricingSettings.load().exchange_rate_max_age_hours + 1)
+        response = self.quote_inr()
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["rate_stale"])
+        location = self.client.get("/api/location/currency/", HTTP_X_COUNTRY_CODE="IN")
+        self.assertEqual(location.data["currency"], "INR")
+        self.assertTrue(location.data["rate_stale"])
+
+    def test_without_a_stored_rate_inr_is_unavailable_not_guessed(self):
+        response = self.quote_inr()
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("currency", response.data)
+        self.assertEqual(self.order([{"product_id": self.oak.id}], currency="INR").status_code, 400)
+        location = self.client.get("/api/location/currency/", HTTP_X_COUNTRY_CODE="IN")
+        self.assertEqual(location.data["currency"], "USD")
+        self.assertEqual(location.data["unavailable_currency"], "INR")
+
+    def test_usd_needs_no_rate(self):
+        response = self.client.post("/api/orders/quote/", {
+            "items": [{"product_id": self.oak.id}], "currency": "USD",
+        }, format="json")
+        self.assertEqual((response.status_code, response.data["rate"], response.data["rate_stale"]), (200, "1", False))
 
 
 class SettingsFromEnvironmentTests(SimpleTestCase):

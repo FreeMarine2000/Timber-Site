@@ -77,7 +77,6 @@ the files.
 | `DATABASE_CONN_MAX_AGE` | `0` | Seconds to keep database connections open. |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Frontend origins allowed to call the API. |
 | `CSRF_TRUSTED_ORIGINS` | empty | Origins trusted for CSRF-protected requests, with scheme. |
-| `USD_TO_INR_RATE` | `83.00` | Fallback rate until a live USD/INR rate has been fetched. |
 | `EMAIL_HOST` | empty | SMTP host. Empty prints emails to the console. |
 | `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` | `587`, empty, empty, `True` | SMTP connection. |
 | `DEFAULT_FROM_EMAIL` | `orders@localhost` | Sender of order emails. |

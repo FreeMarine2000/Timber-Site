@@ -156,11 +156,6 @@ REST_FRAMEWORK = {
     },
 }
 
-# --- Currency ---------------------------------------------------------------
-
-# USD -> INR rate used only when no live or cached rate exists yet.
-USD_TO_INR_RATE = config("USD_TO_INR_RATE", default="83.00")
-
 # --- Email ------------------------------------------------------------------
 
 # Without EMAIL_HOST, messages are printed to the server console.
