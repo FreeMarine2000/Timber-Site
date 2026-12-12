@@ -92,8 +92,9 @@ class OrderSnapshotAdmin(admin.ModelAdmin):
     list_display = ['reference', 'status', 'customer_name', 'email', 'total', 'currency', 'created_at']
     list_filter = ['status', 'currency']
     search_fields = ['reference', 'email', 'customer_name']
-    readonly_fields = ['reference', 'status', 'payload', 'subtotal', 'shipping', 'tax', 'total',
-                       'currency', 'exchange_rate', 'created_at']
+    readonly_fields = ['reference', 'status', 'stock_reserved', 'payload', 'subtotal', 'shipping',
+                       'tax', 'total', 'currency', 'exchange_rate', 'created_at']
+    raw_id_fields = ['user']
     inlines = [OrderStatusChangeInline]
     actions = [
         status_action(OrderSnapshot.Status.CONFIRMED, "Mark confirmed"),
@@ -101,6 +102,11 @@ class OrderSnapshotAdmin(admin.ModelAdmin):
         status_action(OrderSnapshot.Status.COMPLETED, "Mark completed"),
         status_action(OrderSnapshot.Status.CANCELLED, "Cancel order"),
     ]
+
+    def has_delete_permission(self, request, obj=None):
+        # Orders are records, and deleting one would lose the stock it holds:
+        # cancel it instead (that returns the stock and tells the customer).
+        return False
 
 
 @admin.register(ExchangeRateCache)

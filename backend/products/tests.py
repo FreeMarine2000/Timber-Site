@@ -649,7 +649,13 @@ class OrderStatusTests(BaseCase):
 
         page = self.client.get(f"/admin/products/ordersnapshot/{first.pk}/change/")
         self.assertNotContains(page, 'name="status"')  # read-only on the form
+        self.assertNotContains(page, 'name="stock_reserved"')
         self.assertContains(page, "Confirmed")
+
+        # Orders cannot be deleted (that would lose their stock); cancel instead.
+        self.assertEqual(self.client.get(f"/admin/products/ordersnapshot/{first.pk}/delete/").status_code, 403)
+        self.client.post("/admin/products/ordersnapshot/", {"action": "delete_selected", "_selected_action": [first.pk]})
+        self.assertTrue(OrderSnapshot.objects.filter(pk=first.pk).exists())
 
 
 class OrderStatusEmailTests(BaseCase):
