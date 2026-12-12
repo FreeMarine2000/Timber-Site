@@ -1,0 +1,29 @@
+{
+  "currency": "USD",
+  "items": [
+    {
+      "name": "Snapshot Plank",
+      "quantity": 7,
+      "unit_price": "33.30",
+      "line_total": "233.10"
+    },
+    {
+      "name": "Custom cut (Snapshot Oak)",
+      "quantity": 3,
+      "unit_price": "57.74",
+      "line_total": "173.22",
+      "board_feet": "5.346"
+    },
+    {
+      "name": "Custom cut (Snapshot Walnut)",
+      "quantity": 1,
+      "unit_price": "443.01",
+      "line_total": "443.01",
+      "board_feet": "29.534"
+    }
+  ],
+  "subtotal": "849.33",
+  "shipping": "18.00",
+  "tax": "59.45",
+  "total": "926.78"
+}

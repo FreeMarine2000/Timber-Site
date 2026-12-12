@@ -1,0 +1,16 @@
+{
+  "currency": "USD",
+  "items": [
+    {
+      "name": "Custom cut (Snapshot Walnut)",
+      "quantity": 1,
+      "unit_price": "1539.38",
+      "line_total": "1539.38",
+      "board_feet": "102.625"
+    }
+  ],
+  "subtotal": "1539.38",
+  "shipping": "18.00",
+  "tax": "107.76",
+  "total": "1665.14"
+}

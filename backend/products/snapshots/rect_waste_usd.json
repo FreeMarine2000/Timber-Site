@@ -1,0 +1,16 @@
+{
+  "currency": "USD",
+  "items": [
+    {
+      "name": "Shelves (Snapshot Oak)",
+      "quantity": 1,
+      "unit_price": "288.19",
+      "line_total": "288.19",
+      "board_feet": "26.684"
+    }
+  ],
+  "subtotal": "288.19",
+  "shipping": "18.00",
+  "tax": "20.17",
+  "total": "326.36"
+}

@@ -1,0 +1,29 @@
+{
+  "currency": "INR",
+  "items": [
+    {
+      "name": "Snapshot Plank",
+      "quantity": 7,
+      "unit_price": "2768.01",
+      "line_total": "19376.07"
+    },
+    {
+      "name": "Custom cut (Snapshot Oak)",
+      "quantity": 3,
+      "unit_price": "4799.55",
+      "line_total": "14398.65",
+      "board_feet": "5.346"
+    },
+    {
+      "name": "Custom cut (Snapshot Walnut)",
+      "quantity": 1,
+      "unit_price": "36824.52",
+      "line_total": "36824.52",
+      "board_feet": "29.534"
+    }
+  ],
+  "subtotal": "70599.24",
+  "shipping": "1496.22",
+  "tax": "4941.95",
+  "total": "77037.41"
+}
