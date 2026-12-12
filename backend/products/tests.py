@@ -838,6 +838,12 @@ class StockTests(BaseCase):
         self.assertEqual(added.status_code, 302)
         self.assertEqual(Product.objects.get(slug="ash").stock, 7)  # starting stock is set on the add form
 
+    def test_product_list_order_does_not_follow_stock_changes(self):
+        before = [p["id"] for p in self.client.get("/api/products/").data]
+        self.assertEqual(before, sorted(before))
+        self.order([{"product_id": before[0]}])  # updates that product's row
+        self.assertEqual([p["id"] for p in self.client.get("/api/products/").data], before)
+
     def test_stock_cannot_go_negative(self):
         from django.db import IntegrityError, transaction
         with self.assertRaises(IntegrityError), transaction.atomic():

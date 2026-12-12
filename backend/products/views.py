@@ -62,7 +62,10 @@ class ProductViewSet(DisplayCurrencyMixin, viewsets.ReadOnlyModelViewSet):
     serializer_class = ProductSerializer
     
     def get_queryset(self):
-        queryset = Product.objects.all()
+        # A fixed order: Postgres returns unordered rows in storage order, which
+        # changes whenever a row is updated (every order updates stock), and
+        # the home page features the first product.
+        queryset = Product.objects.order_by('id')
         category = self.request.query_params.get('category', None)
         wood_type = self.request.query_params.get('wood_type', None)
         
