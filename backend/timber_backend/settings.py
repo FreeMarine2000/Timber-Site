@@ -182,6 +182,8 @@ SESSION_COOKIE_HTTPONLY = True
 # JavaScript never reads the CSRF cookie: the frontend gets the token from
 # GET /api/auth/csrf/ and keeps it in memory.
 CSRF_COOKIE_HTTPONLY = True
+# Answer CSRF failures with JSON, not Django's HTML page.
+CSRF_FAILURE_VIEW = "products.auth_views.csrf_failure"
 SESSION_COOKIE_AGE = config("SESSION_COOKIE_AGE", default=60 * 60 * 24 * 14, cast=int)
 
 # --- REST framework ---------------------------------------------------------

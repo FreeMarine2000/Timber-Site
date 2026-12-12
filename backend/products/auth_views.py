@@ -12,6 +12,7 @@ from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.utils import timezone
 from django.utils.encoding import force_bytes, force_str
@@ -49,6 +50,15 @@ def user_from_uid(uid):
         return User.objects.get(pk=force_str(urlsafe_base64_decode(uid)), is_active=True)
     except (TypeError, ValueError, OverflowError, User.DoesNotExist):
         return None
+
+
+def csrf_failure(request, reason=""):
+    """CSRF rejections as JSON, like every other API error (see CSRF_FAILURE_VIEW).
+
+    The frontend recognises "CSRF" in the detail, fetches a fresh token and
+    retries once.
+    """
+    return JsonResponse({"detail": f"CSRF Failed: {reason}"}, status=403)
 
 
 def session_response(request, user, status_code=status.HTTP_200_OK):

@@ -336,6 +336,16 @@ class AccountTests(BaseCase):
         self.assertEqual(client.post("/api/orders/", body, format="json").status_code, 403)
         self.assertEqual(client.post("/api/orders/", body, format="json", HTTP_X_CSRFTOKEN=rotated).status_code, 201)
 
+    def test_csrf_failures_are_json(self):
+        client = APIClient(enforce_csrf_checks=True)
+        client.get("/api/auth/csrf/")
+        response = client.post(
+            "/api/auth/login/", {"email": "a@example.com", "password": "x"}, format="json", HTTP_X_CSRFTOKEN="stale",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response["Content-Type"], "application/json")
+        self.assertIn("CSRF", response.json()["detail"])
+
     def test_forms_from_other_sites_cannot_post(self):
         response = self.client.post("/api/auth/login/", {"email": "a@example.com", "password": "x"})  # form-encoded
         self.assertEqual(response.status_code, 415)
@@ -481,6 +491,17 @@ class EmailVerificationTests(BaseCase):
         from django.contrib.auth.tokens import default_token_generator
         reset_token = {"uid": link["uid"], "token": default_token_generator.make_token(user)}
         self.assertEqual(self.verify_link(reset_token).status_code, 400)
+
+    def test_link_lasts_three_days_not_the_reset_timeout(self):
+        link = self.sign_up()
+        later = lambda hours: mock.patch(  # noqa: E731
+            "django.contrib.auth.tokens.PasswordResetTokenGenerator._now",
+            return_value=timezone.now().replace(tzinfo=None) + timedelta(hours=hours),
+        )
+        with later(73):
+            self.assertEqual(self.verify_link(link).status_code, 400)  # expired
+        with later(4):  # past the 3-hour reset timeout, well within 3 days
+            self.assertEqual(self.verify_link(link).status_code, 200)
 
     def test_resend(self):
         self.assertEqual(self.client.post("/api/auth/verify-email/resend/").status_code, 403)  # signed out
