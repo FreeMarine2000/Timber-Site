@@ -25,7 +25,7 @@ const seededRandom = (seed) => () => {
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 };
 
-export function drawWoodGrain(ctx, size, species) {
+function drawWoodGrain(ctx, size, species) {
   const grain = { ...DEFAULT_GRAIN, ...(species.grain || {}) };
   const rand = seededRandom(hashString(species.key || species.name || 'wood'));
   const TAU = Math.PI * 2;

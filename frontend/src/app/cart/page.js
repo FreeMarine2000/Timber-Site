@@ -10,13 +10,13 @@ import { toOrderItem, useCart } from '@/Context/CartContext';
 import { useCurrency } from '@/Context/CurrencyContext';
 import { useAuth } from '@/Context/AuthContext';
 import { apiErrorMessage, createOrder } from '@/lib/api';
+import { woodPhoto } from '@/lib/textures';
 import VerifyEmailNotice from '@/components/VerifyEmailNotice';
 import { formatRate } from '@/lib/money';
 import { useQuote } from '@/lib/useQuote';
 import { useCanDraw, useSpecies } from '@/lib/species';
 import { getWoodSwatch } from '@/lib/woodGrain';
 
-const TEXTURE_BANK = ['/wood1.png', '/wood2.png', '/wood3.png', '/wood4.png'];
 const FORM_KEY = 'timberCheckoutDetails';
 const EMPTY_FORM = {
   customer_name: '', email: '', phone: '', address_line1: '', address_line2: '',
@@ -160,7 +160,7 @@ export default function CartPage() {
       const s = speciesByKey[item.custom?.species];
       return s ? { swatch: swatchOf(s), color: s.color } : { color: '#c19a6b' };
     }
-    return { src: TEXTURE_BANK[index % TEXTURE_BANK.length] };
+    return { src: woodPhoto(index) };
   };
 
   const money = (value) => formatMoney(value, quote?.currency || currency);

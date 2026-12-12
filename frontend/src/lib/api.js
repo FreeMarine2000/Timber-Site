@@ -1,8 +1,6 @@
 import axios from 'axios';
 import { API_URL } from '@/lib/apiUrl.mjs';
 
-const TOKEN_KEY = 'timberToken';
-
 export const api = axios.create({
   baseURL: API_URL,
   // Send and receive the httpOnly session cookie. JavaScript never sees a
@@ -20,7 +18,7 @@ let csrfToken = '';
 let csrfRequest = null;
 const UNSAFE = new Set(['post', 'put', 'patch', 'delete']);
 
-export const rememberCsrfToken = (token) => {
+const rememberCsrfToken = (token) => {
   if (token) csrfToken = token;
 };
 
@@ -80,16 +78,6 @@ export const apiErrorMessage = (error, fallback = 'Something went wrong. Please 
 export const getProducts = async (filters = {}) => {
   const params = new URLSearchParams(filters);
   const response = await api.get(`/products/?${params}`);
-  return response.data;
-};
-
-export const getProduct = async (id) => {
-  const response = await api.get(`/products/${id}/`);
-  return response.data;
-};
-
-export const getCategories = async () => {
-  const response = await api.get('/categories/');
   return response.data;
 };
 

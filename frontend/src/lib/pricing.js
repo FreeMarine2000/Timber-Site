@@ -52,7 +52,7 @@ export const boardFeetPolygon = (pointsIn, thicknessIn) =>
 export const boardFeetLogPiece = (pointsIn, diameterIn) => (boardFeetPolygon(pointsIn, diameterIn) * Math.PI) / 4;
 
 /** Board feet of one order piece (the shape the server accepts). */
-export const pieceBoardFeet = (piece) => {
+const pieceBoardFeet = (piece) => {
   const quantity = piece.quantity || 1;
   if (piece.shape === 'log') return boardFeetLog(piece.length_ft, piece.diameter_in) * quantity;
   if (piece.shape === 'polygon') return boardFeetPolygon(piece.points, piece.thickness_in) * quantity;

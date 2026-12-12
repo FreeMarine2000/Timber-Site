@@ -10,6 +10,7 @@ import { useCart } from '@/Context/CartContext';
 import { useCurrency } from '@/Context/CurrencyContext';
 import SiteHeader from '@/components/SiteHeader';
 import WoodGallery from '@/components/WoodGallery';
+import { WOOD_PHOTOS, woodPhoto } from '@/lib/textures';
 
 // Dynamic Import
 const LogConfigurator = dynamic(() => import('@/components/LogConfigurator'), { 
@@ -22,8 +23,7 @@ const LogConfigurator = dynamic(() => import('@/components/LogConfigurator'), {
   )
 });
 
-const HERO_IMAGE = "/wood1.png"; 
-const TEXTURE_BANK = ["/wood1.png", "/wood2.png", "/wood3.png", "/wood4.png"];
+const HERO_IMAGE = WOOD_PHOTOS[0];
 
 // Show "Only N left" at or below this many units.
 const LOW_STOCK = 5;
@@ -49,7 +49,6 @@ export default function Home() {
     return () => { active = false; };
   }, [currency, currencyStatus]);
 
-  const getProductImage = (index) => TEXTURE_BANK[index % TEXTURE_BANK.length];
   const featuredProduct = products[0];
 
   return (
@@ -167,7 +166,7 @@ export default function Home() {
             {products.slice(0, 6).map((product, index) => (
               <div key={product.id} className="group cursor-pointer">
                 <div className="relative aspect-[3/4] bg-stone-100 dark:bg-stone-800 rounded-xl overflow-hidden mb-5 shadow-sm ring-1 ring-black/5 dark:ring-white/10">
-                   <Image src={getProductImage(index)} alt={product.name} fill sizes="(max-width: 768px) 100vw, 33vw" className="object-cover group-hover:scale-110 transition duration-700 ease-in-out" />
+                   <Image src={woodPhoto(index)} alt={product.name} fill sizes="(max-width: 768px) 100vw, 33vw" className="object-cover group-hover:scale-110 transition duration-700 ease-in-out" />
                   {product.stock > 0 ? <button onClick={(e) => { e.stopPropagation(); addToCart(product); }} aria-label={`Add ${product.name} to cart`} className="absolute bottom-4 right-4 bg-white text-black p-3 rounded-full shadow-lg opacity-100 md:opacity-0 md:translate-y-4 md:group-hover:opacity-100 md:group-hover:translate-y-0 focus:opacity-100 focus:translate-y-0 transition-all duration-300 hover:bg-black hover:text-white">
                     <ShoppingBag className="w-5 h-5" />
                   </button> : <span className="absolute bottom-4 right-4 bg-white/90 text-stone-700 text-xs font-semibold px-3 py-2 rounded-full">Out of stock</span>}

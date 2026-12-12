@@ -39,17 +39,11 @@ function OrderConfirmationContent() {
     return () => { active = false; };
   }, [reference]);
 
+  // Start the confetti after mounting (it uses random-looking positions that
+  // must not differ between server and client render), then pop the tick.
   useEffect(() => {
-    // 1. Wrap in setTimeout(..., 0) to make it asynchronous
-    // This satisfies the "no synchronous setState" linter rule
-    const mountTimer = setTimeout(() => {
-      setIsMounted(true);
-    }, 0);
-
-    // 2. Trigger Tick Animation
-    const tickTimer = setTimeout(() => {
-      setShowTick(true);
-    }, 200);
+    const mountTimer = setTimeout(() => setIsMounted(true), 0);
+    const tickTimer = setTimeout(() => setShowTick(true), 200);
 
     return () => {
       clearTimeout(mountTimer);
@@ -60,7 +54,7 @@ function OrderConfirmationContent() {
   const statusText = STATUS_TEXT[order?.status] || STATUS_TEXT.received;
   const cancelled = order?.status === 'cancelled';
 
-  // 3. Generate confetti only when isMounted is true (and not for a cancelled order)
+  // Confetti pieces, once mounted (and not for a cancelled order).
   const confettiPieces = useMemo(() => {
     if (!isMounted || cancelled) return [];
 

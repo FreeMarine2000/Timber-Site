@@ -7,7 +7,7 @@ import { useCurrency } from '@/Context/CurrencyContext';
 // Shown until the server list loads, and if the server cannot be reached.
 // Appearance only: prices always come from the server, so these have none.
 const g = (dark, density, contrast, wave, knots) => ({ dark, density, contrast, wave, knots });
-export const FALLBACK_SPECIES = [
+const FALLBACK_SPECIES = [
   { key: 'pine', name: 'Yellow Pine', price: null, color: '#e8d08f', roughness: 0.9, grain: g('#b98a45', 14, 0.55, 0.6, 4) },
   { key: 'cedar', name: 'Western Red Cedar', price: null, color: '#b5653c', roughness: 0.85, grain: g('#7d3d20', 20, 0.5, 0.5, 5) },
   { key: 'ash', name: 'White Ash', price: null, color: '#dfcfa8', roughness: 0.7, grain: g('#9c8358', 18, 0.6, 0.3, 0) },
