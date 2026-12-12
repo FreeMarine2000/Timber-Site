@@ -1,12 +1,51 @@
 import axios from 'axios';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api';
+const TOKEN_KEY = 'timberToken';
 
 export const api = axios.create({
   baseURL: API_URL,
   headers: {
     'Content-Type': 'application/json',
   },
+});
+
+// --- Login token ---
+export const getToken = () => {
+  try {
+    return localStorage.getItem(TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
+};
+
+export const setToken = (token) => {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // Storage can be unavailable (private mode); the session then lasts one page.
+  }
+};
+
+api.interceptors.request.use((config) => {
+  const token = typeof window !== 'undefined' ? getToken() : '';
+  if (token && !config.skipAuth) config.headers.Authorization = `Token ${token}`;
+  return config;
+});
+
+// An expired token makes every request fail with 401, even public ones.
+// Drop it, tell the app, and retry the request once as a guest.
+api.interceptors.response.use(undefined, (error) => {
+  const config = error.config;
+  if (error.response?.status === 401 && config?.headers?.Authorization && !config.retriedAsGuest) {
+    setToken('');
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('timber-auth-expired'));
+    const headers = { ...config.headers };
+    delete headers.Authorization;
+    return api.request({ ...config, headers, skipAuth: true, retriedAsGuest: true });
+  }
+  return Promise.reject(error);
 });
 
 /** Turn an API error into one sentence a customer can read. */
@@ -61,6 +100,26 @@ export const getOrder = async (reference) => {
 
 export const getMyOrders = async () => {
   const response = await api.get('/orders/mine/');
+  return response.data;
+};
+
+// --- Accounts ---
+export const registerAccount = async ({ name, email, password }) => {
+  const response = await api.post('/auth/register/', { name, email, password }, { skipAuth: true });
+  return response.data;
+};
+
+export const loginAccount = async ({ email, password }) => {
+  const response = await api.post('/auth/login/', { email, password }, { skipAuth: true });
+  return response.data;
+};
+
+export const logoutAccount = async () => {
+  await api.post('/auth/logout/');
+};
+
+export const getMe = async () => {
+  const response = await api.get('/auth/me/');
   return response.data;
 };
 
