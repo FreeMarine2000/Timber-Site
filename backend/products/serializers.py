@@ -1,7 +1,13 @@
+from django.contrib.auth import get_user_model
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from .models import Category, Product, OrderSnapshot, WoodSpecies
 from .pricing import MAX_LINES
+
+User = get_user_model()
+
 
 class CategorySerializer(serializers.ModelSerializer):
     class Meta:
@@ -74,3 +80,43 @@ class OrderDetailSerializer(OrderPublicSerializer):
             'state', 'postal_code', 'country',
         ]
 
+
+class RegisterSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=150)
+    email = serializers.EmailField(max_length=150)
+    password = serializers.CharField(write_only=True, max_length=128)
+
+    def validate_email(self, value):
+        email = value.strip().lower()
+        if User.objects.filter(username__iexact=email).exists():
+            raise serializers.ValidationError("An account with this email already exists.")
+        return email
+
+    def validate(self, attrs):
+        candidate = User(username=attrs['email'], email=attrs['email'], first_name=attrs['name'])
+        try:
+            validate_password(attrs['password'], user=candidate)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({'password': list(exc.messages)})
+        return attrs
+
+    def create(self, validated_data):
+        return User.objects.create_user(
+            username=validated_data['email'],
+            email=validated_data['email'],
+            password=validated_data['password'],
+            first_name=validated_data['name'].strip(),
+        )
+
+
+class LoginSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+    password = serializers.CharField(write_only=True, max_length=128)
+
+
+class UserSerializer(serializers.ModelSerializer):
+    name = serializers.CharField(source='first_name')
+
+    class Meta:
+        model = User
+        fields = ['id', 'name', 'email']
