@@ -7,10 +7,12 @@ the customer to arrange payment and delivery.
 
 - **Backend:** Django 6 + Django REST Framework (`backend/`). Prices every order on the
   server from the wood-species catalogue, converts USD to INR with a cached live rate,
-  emails order confirmations, and handles customer accounts.
+  emails order confirmations, and handles customer accounts (session cookies, email
+  verification, password reset).
 - **Frontend:** Next.js 16 + React 19 + Tailwind + three.js (`frontend/`). Pages: home and
   configurator (`/`), calculator (`/calculator`), cart and checkout (`/cart`), order
-  confirmation, sign-up, login and account (order history).
+  confirmation, sign-up, login, account (order history), forgot/reset password and email
+  confirmation.
 
 ## Requirements
 
@@ -21,7 +23,7 @@ the customer to arrange payment and delivery.
 
 Run the backend and the frontend in two terminals.
 
-### Backend (http://127.0.0.1:8000)
+### Backend (http://localhost:8000)
 
 ```bash
 cd backend
@@ -36,8 +38,8 @@ python manage.py runserver
 ```
 
 The example `.env` is enough to boot: debug mode, SQLite (`backend/db.sqlite3`) and emails
-printed to the console. Without `refresh_exchange_rate` the site still works, but shows
-prices in USD only.
+printed to the console (that is where the sign-up confirmation and password-reset links
+appear). Without `refresh_exchange_rate` the site still works, but shows prices in USD only.
 
 ### Frontend (http://localhost:3000)
 
@@ -78,6 +80,45 @@ used but marked stale, and the cart says so. With no stored rate, INR prices are
 unavailable and the site shows USD. In production, run the command on a schedule (for
 example a daily Render cron job).
 
+## Accounts and sign-in
+
+- **Sessions, not tokens.** Signing in sets Django's session cookie: httpOnly (JavaScript
+  cannot read it), `SameSite=Lax`, and `Secure` when debug is off. Unsafe requests also
+  send a CSRF token, which the frontend gets from `GET /api/auth/csrf/` and keeps in memory;
+  the CSRF cookie is httpOnly too. The API accepts JSON bodies only.
+- **Same site.** The browser sends the cookie only when the frontend and the API are the
+  same site. Locally, open the frontend at `http://localhost:3000` and keep the API at
+  `http://localhost:8000` (not `127.0.0.1`: that counts as a different site). In
+  production, put them on one registrable domain, e.g. `example.com` for the frontend and
+  `api.example.com` for the API.
+- **Email verification.** Sign-up emails a link to `/verify-email`. Until it is opened, the
+  account can browse and get quotes but cannot place orders. Guest checkout (no account) is
+  not affected. Accounts created before verification existed were marked verified.
+  Verification can be set by hand in the admin (Account profiles).
+- **Password reset.** `/forgot-password` emails a link to `/reset-password`, valid for 3
+  hours and only once. Changing the password signs the account out everywhere.
+- **Rate limits** (per client address, and per email address for sign-in and reset emails)
+  are listed in `REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]` in `settings.py`. They count in
+  the cache, so with more than one server process set `CACHE_BACKEND=db` and run
+  `python manage.py createcachetable` once.
+
+### Production example
+
+Frontend at `https://example.com`, API at `https://api.example.com` behind Render:
+
+```
+DJANGO_ALLOWED_HOSTS=api.example.com
+CORS_ALLOWED_ORIGINS=https://example.com,https://www.example.com
+CSRF_TRUSTED_ORIGINS=https://example.com,https://www.example.com,https://api.example.com
+FRONTEND_URL=https://example.com
+DJANGO_BEHIND_TLS_PROXY=True
+NUM_PROXIES=1
+CACHE_BACKEND=db
+```
+
+and `NEXT_PUBLIC_API_URL=https://api.example.com/api` for the frontend. Leave the cookie
+domain empty: the cookie belongs to `api.example.com`, the only host that needs it.
+
 ## Tests
 
 ```bash
@@ -114,14 +155,22 @@ the files.
 | `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1` | Comma-separated host names the backend answers to. |
 | `DATABASE_URL` | SQLite file | Any database URL, e.g. `postgres://user:pass@host:5432/timber?sslmode=require`. |
 | `DATABASE_CONN_MAX_AGE` | `0` | Seconds to keep database connections open. |
-| `CORS_ALLOWED_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Frontend origins allowed to call the API. |
-| `CSRF_TRUSTED_ORIGINS` | empty | Origins trusted for CSRF-protected requests, with scheme. |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:3000` | Frontend origins allowed to call the API with the session cookie. |
+| `CSRF_TRUSTED_ORIGINS` | the CORS origins | Origins allowed to send POSTs with the cookie: the frontend, and the API's own origin for the admin. With scheme. |
+| `SESSION_COOKIE_DOMAIN`, `CSRF_COOKIE_DOMAIN` | empty (API host only) | Set `.example.com` only to share the cookies with other subdomains. |
+| `SESSION_COOKIE_SAMESITE`, `CSRF_COOKIE_SAMESITE` | `Lax` | Right for a frontend on the same registrable domain. |
+| `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE` | on when debug is off | Send the cookies over HTTPS only. |
+| `SESSION_COOKIE_AGE` | `1209600` (2 weeks) | How long a sign-in lasts, in seconds. |
+| `PASSWORD_RESET_TIMEOUT` | `10800` (3 hours) | How long a password-reset link works, in seconds. |
+| `EMAIL_VERIFICATION_TIMEOUT` | `259200` (3 days) | How long a sign-up confirmation link works, in seconds. |
+| `NUM_PROXIES` | `0` | Proxies in front that add to `X-Forwarded-For` (`1` on Render), so rate limits see the real client address. |
+| `CACHE_BACKEND` | `locmem` | `db` shares rate-limit counts between server processes; needs `createcachetable`. |
 | `EMAIL_HOST` | empty | SMTP host. Empty prints emails to the console. |
 | `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` | `587`, empty, empty, `True` | SMTP connection. |
 | `DEFAULT_FROM_EMAIL` | `orders@localhost` | Sender of order emails. |
 | `ORDER_NOTIFY_EMAIL` | empty | Optional shop address, blind-copied on every order email. |
 | `SITE_NAME` | `TimberCraft` | Name used in emails. |
-| `FRONTEND_URL` | `http://localhost:3000` | Used for links in emails. |
+| `FRONTEND_URL` | `http://localhost:3000` | Used for links in emails (orders, verification, password reset). |
 | `DJANGO_BEHIND_TLS_PROXY` | `False` | Set `True` when a TLS-terminating proxy (e.g. Render) is always in front, so HTTPS is detected. |
 | `DJANGO_SECURE_SSL_REDIRECT` | on when debug is off | Redirect HTTP to HTTPS. |
 | `DJANGO_SECURE_HSTS_SECONDS` | `3600` when debug is off | HSTS lifetime; raise once HTTPS is known to work. |
@@ -133,7 +182,7 @@ production configuration with `python manage.py check --deploy`.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `NEXT_PUBLIC_API_URL` | `http://127.0.0.1:8000/api` | Backend API base URL, read only in `src/lib/apiUrl.mjs`. Built into the bundle, so a change needs a rebuild. Product images are allowed from the same host. |
+| `NEXT_PUBLIC_API_URL` | `http://localhost:8000/api` | Backend API base URL, on the same site as the frontend (see Accounts), read only in `src/lib/apiUrl.mjs`. Built into the bundle, so a change needs a rebuild. Product images are allowed from the same host. |
 
 ## Project layout
 
@@ -141,6 +190,8 @@ production configuration with `python manage.py check --deploy`.
 backend/
   timber_backend/settings.py   all settings, driven by environment variables
   products/                    models, pricing, money, exchange rates, API views, emails, tests
+  products/auth_views.py       sign-up, sign-in, verification, password reset
+  products/throttles.py        rate limits for the account endpoints
 frontend/
   src/app/                     pages (Next.js app router)
   src/components/              configurator, header, shared layout
