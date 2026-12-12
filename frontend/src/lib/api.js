@@ -1,6 +1,6 @@
 import axios from 'axios';
+import { API_URL } from '@/lib/apiUrl.mjs';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/api';
 const TOKEN_KEY = 'timberToken';
 
 export const api = axios.create({
