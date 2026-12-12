@@ -652,6 +652,66 @@ class OrderStatusTests(BaseCase):
         self.assertContains(page, "Confirmed")
 
 
+class OrderStatusEmailTests(BaseCase):
+    def new_order(self, **extra):
+        response = self.order([{"product_id": self.oak.id}], **extra)
+        self.assertEqual(response.status_code, 201, response.data)
+        mail.outbox.clear()  # drop the order-received email
+        return OrderSnapshot.objects.get(reference=response.data["reference"])
+
+    def move(self, order, status, **kwargs):
+        with self.captureOnCommitCallbacks(execute=True):
+            return order.transition_to(status, **kwargs)
+
+    def test_each_change_emails_the_customer(self):
+        order = self.new_order()
+        expected = {
+            S.CONFIRMED: "confirmed your order",
+            S.READY: "ready",
+            S.COMPLETED: "complete",
+        }
+        for status, phrase in expected.items():
+            change = self.move(order, status)
+            message = mail.outbox[-1]
+            self.assertEqual(message.to, ["asha@example.com"])
+            self.assertIn(phrase, message.body)
+            self.assertIn(f"/order-confirmation?ref={order.reference}", message.body)  # unescaped link
+            self.assertIn("text/html", message.alternatives[0][1])
+            change.refresh_from_db()
+            self.assertTrue(change.email_sent)
+        self.assertEqual(len(mail.outbox), 3)
+
+    def test_cancellation_includes_the_note(self):
+        order = self.new_order()
+        self.move(order, S.CANCELLED, note="We are out of oak until March.")
+        self.assertIn("cancelled", mail.outbox[0].subject)
+        self.assertIn("We are out of oak until March.", mail.outbox[0].body)
+
+    def test_no_email_address_no_email(self):
+        order = self.new_order()
+        OrderSnapshot.objects.filter(pk=order.pk).update(email="")
+        order.refresh_from_db()
+        change = self.move(order, S.CONFIRMED)
+        self.assertEqual(mail.outbox, [])
+        change.refresh_from_db()
+        self.assertFalse(change.email_sent)
+
+    def test_a_mail_failure_keeps_the_change(self):
+        order = self.new_order()
+        with mock.patch("django.core.mail.EmailMultiAlternatives.send", side_effect=OSError("smtp down")):
+            change = self.move(order, S.CONFIRMED)
+        order.refresh_from_db()
+        change.refresh_from_db()
+        self.assertEqual(order.status, S.CONFIRMED)
+        self.assertFalse(change.email_sent)
+
+    def test_a_refused_change_sends_nothing(self):
+        order = self.new_order()
+        with self.assertRaises(InvalidTransition):
+            self.move(order, S.COMPLETED)
+        self.assertEqual(mail.outbox, [])
+
+
 class CurrencyTests(BaseCase):
     def test_species_endpoint(self):
         response = self.client.get("/api/species/")

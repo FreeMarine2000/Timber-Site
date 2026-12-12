@@ -211,6 +211,10 @@ class OrderSnapshot(models.Model):
             )
             order.status = status
             order.save(update_fields=['status'])
+            change.order = order
+            # Only once the change is saved: a rolled-back change sends nothing,
+            # and a mail failure never undoes the change.
+            transaction.on_commit(change.notify_customer)
         self.status = status
         return change
 
@@ -231,12 +235,21 @@ class OrderStatusChange(models.Model):
     # Shown to the customer in the status email (e.g. why an order was cancelled).
     note = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    # Whether the status email was handed to the mail server.
+    email_sent = models.BooleanField(default=False)
 
     class Meta:
         ordering = ['created_at', 'id']
 
     def __str__(self):
         return f"{self.order}: {self.from_status} -> {self.to_status}"
+
+    def notify_customer(self):
+        from .emails import send_order_status_email  # emails renders templates; keep models import-light
+
+        if send_order_status_email(self):
+            self.email_sent = True
+            self.save(update_fields=['email_sent'])
 
 
 class ExchangeRateCache(models.Model):

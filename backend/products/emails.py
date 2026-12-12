@@ -65,3 +65,50 @@ def send_account_email(user, subject, template, link, **extra):
     except Exception:
         logger.exception("Could not send %s email to user %s", template, user.pk)
         return False
+
+
+# What the customer is told for each status change (received has its own email).
+STATUS_MESSAGES = {
+    "confirmed": ("Your order is confirmed",
+                  "we have checked stock and confirmed your order. We will be in touch about payment and delivery."),
+    "ready": ("Your order is ready",
+              "your timber is cut and ready. We will contact you to arrange delivery or collection."),
+    "completed": ("Your order is complete",
+                  "your order is complete. Thank you for buying from us."),
+    "cancelled": ("Your order has been cancelled",
+                  "your order has been cancelled. No payment is due. Reply to this email if this is unexpected."),
+}
+
+
+def send_order_status_email(change):
+    """Tell the customer their order changed status. Never raises.
+
+    Returns True when the message was handed to the mail backend.
+    """
+    order = change.order
+    text = STATUS_MESSAGES.get(change.to_status)
+    if not order.email or not text:
+        return False
+    headline, message = text
+    context = {
+        "order": order,
+        "headline": headline,
+        "message": message,
+        "note": change.note,
+        "site_name": settings.SITE_NAME,
+        "order_url": f"{settings.FRONTEND_URL}/order-confirmation?ref={order.reference}",
+    }
+    try:
+        email = EmailMultiAlternatives(
+            subject=f"{settings.SITE_NAME}: {headline.lower()} ({str(order.reference)[:8].upper()})",
+            body=render_to_string("emails/order_status.txt", context),
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            to=[order.email],
+            bcc=[settings.ORDER_NOTIFY_EMAIL] if settings.ORDER_NOTIFY_EMAIL else None,
+        )
+        email.attach_alternative(render_to_string("emails/order_status.html", context), "text/html")
+        email.send()
+        return True
+    except Exception:
+        logger.exception("Could not send %s email for %s", change.to_status, order.reference)
+        return False

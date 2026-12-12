@@ -56,7 +56,7 @@ class OrderStatusChangeInline(admin.TabularInline):
     model = OrderStatusChange
     extra = 0
     can_delete = False
-    fields = ['created_at', 'from_status', 'to_status', 'changed_by', 'note']
+    fields = ['created_at', 'from_status', 'to_status', 'changed_by', 'note', 'email_sent']
     readonly_fields = fields
 
     def has_add_permission(self, request, obj=None):

@@ -1,0 +1,12 @@
+Hi {{ order.customer_name|default:"there" }},
+
+{{ headline }}
+
+{{ message }}
+{% if note %}
+Note from {{ site_name }}: {{ note }}
+{% endif %}
+Order reference: {{ order.reference }}
+See your order: {{ order_url|safe }}
+
+{{ site_name }}
