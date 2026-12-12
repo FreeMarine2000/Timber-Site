@@ -3,7 +3,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
-from .models import Category, Product, OrderSnapshot, WoodSpecies
+from .models import AccountProfile, Category, Product, OrderSnapshot, WoodSpecies
 from .money import Money, line_to_wire
 from .pricing import MAX_LINES
 
@@ -141,10 +141,14 @@ class LoginSerializer(serializers.Serializer):
 
 class UserSerializer(serializers.ModelSerializer):
     name = serializers.CharField(source='first_name')
+    email_verified = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ['id', 'name', 'email']
+        fields = ['id', 'name', 'email', 'email_verified']
+
+    def get_email_verified(self, user):
+        return AccountProfile.for_user(user).email_verified
 
 
 class PasswordResetRequestSerializer(serializers.Serializer):

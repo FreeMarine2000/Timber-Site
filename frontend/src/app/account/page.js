@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Loader2, LogOut, Package } from 'lucide-react';
 import PageShell, { PageIntro, card, secondaryButton } from '@/components/PageShell';
+import VerifyEmailNotice from '@/components/VerifyEmailNotice';
 import { useAuth } from '@/Context/AuthContext';
 import { useCurrency } from '@/Context/CurrencyContext';
 import { apiErrorMessage, getMyOrders } from '@/lib/api';
@@ -50,6 +51,8 @@ export default function AccountPage() {
       <PageIntro eyebrow="Your account" title={`Hello, ${user.name || 'there'}.`}>
         Signed in as {user.email}.
       </PageIntro>
+
+      <div className="mb-8 empty:hidden"><VerifyEmailNotice /></div>
 
       <div className="flex items-center justify-between mb-4">
         <h2 className="text-2xl font-serif">Order history</h2>

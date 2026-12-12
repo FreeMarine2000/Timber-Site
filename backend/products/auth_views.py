@@ -13,6 +13,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.middleware.csrf import get_token
+from django.utils import timezone
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.utils.decorators import method_decorator
@@ -22,8 +23,12 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from .tokens import email_verification_token
+
 from .emails import send_account_email
+from .models import AccountProfile
 from .serializers import (
+    EmailLinkSerializer,
     LoginSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
@@ -81,6 +86,8 @@ class RegisterView(PublicAuthView):
         serializer = RegisterSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
+        AccountProfile.for_user(user)  # starts unverified
+        send_verification_email(user)
         login(request, user, backend='django.contrib.auth.backends.ModelBackend')
         return session_response(request, user, status.HTTP_201_CREATED)
 
@@ -120,6 +127,17 @@ class MeView(APIView):
 
     def get(self, request):
         return session_response(request, request.user if request.user.is_authenticated else None)
+
+
+def send_verification_email(user):
+    link = (
+        f"{settings.FRONTEND_URL}/verify-email"
+        f"?uid={encode_uid(user)}&token={email_verification_token.make_token(user)}"
+    )
+    return send_account_email(
+        user, "confirm your email", "verify_email", link,
+        valid_days=settings.EMAIL_VERIFICATION_TIMEOUT // 86400,
+    )
 
 
 RESET_SENT = "If an account uses that email, we have sent it a link to reset the password."
@@ -167,3 +185,44 @@ class PasswordResetConfirmView(PublicAuthView):
         user.set_password(data['password'])
         user.save(update_fields=['password'])
         return Response({"detail": "Your password has been changed. Sign in with the new one."})
+
+
+class VerifyEmailView(PublicAuthView):
+    """Confirm an address from the link emailed at sign-up.
+
+    The page the link opens posts here, so a mail scanner that only fetches
+    the link verifies nothing. Works whether or not the browser is signed in.
+    """
+
+    def post(self, request):
+        serializer = EmailLinkSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = user_from_uid(serializer.validated_data['uid'])
+        if user is None:
+            return Response({"detail": LINK_INVALID}, status=status.HTTP_400_BAD_REQUEST)
+        profile = AccountProfile.for_user(user)
+        if profile.email_verified:
+            return Response({"detail": "Your email address is already confirmed."})
+        if not email_verification_token.check_token(user, serializer.validated_data['token']):
+            return Response({"detail": LINK_INVALID}, status=status.HTTP_400_BAD_REQUEST)
+        profile.email_verified_at = timezone.now()
+        profile.save(update_fields=['email_verified_at'])
+        return Response({"detail": "Thanks, your email address is confirmed."})
+
+
+class ResendVerificationView(APIView):
+    """Send the signed-in customer a fresh verification link."""
+
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth'
+
+    def post(self, request):
+        if AccountProfile.for_user(request.user).email_verified:
+            return Response({"detail": "Your email address is already confirmed."})
+        if not send_verification_email(request.user):
+            return Response(
+                {"detail": "We could not send the email just now. Please try again later."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        return Response({"detail": f"We sent a new link to {request.user.email}."})

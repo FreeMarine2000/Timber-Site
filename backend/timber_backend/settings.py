@@ -213,6 +213,8 @@ SITE_NAME = config("SITE_NAME", default="TimberCraft")
 FRONTEND_URL = config("FRONTEND_URL", default="http://localhost:3000").rstrip("/")
 # How long a password-reset link stays valid, in seconds (default 3 hours).
 PASSWORD_RESET_TIMEOUT = config("PASSWORD_RESET_TIMEOUT", default=60 * 60 * 3, cast=int)
+# How long the email-verification link sent at sign-up stays valid (default 3 days).
+EMAIL_VERIFICATION_TIMEOUT = config("EMAIL_VERIFICATION_TIMEOUT", default=60 * 60 * 24 * 3, cast=int)
 
 # --- Production security ----------------------------------------------------
 

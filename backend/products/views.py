@@ -7,7 +7,7 @@ from rest_framework.views import APIView
 
 from .emails import send_order_received_email
 from .fx import RateUnavailable, rate_info
-from .models import Category, Product, OrderSnapshot, WoodSpecies
+from .models import AccountProfile, Category, Product, OrderSnapshot, WoodSpecies
 from .money import line_to_wire
 from .pricing import PricingError, price_order
 from .serializers import (
@@ -108,6 +108,17 @@ class OrderViewSet(viewsets.GenericViewSet):
         return super().get_throttles()
 
     def create(self, request):
+        # Guests may order (that is not an account); an account must have
+        # confirmed its email address first.
+        if request.user.is_authenticated and not AccountProfile.for_user(request.user).email_verified:
+            return Response(
+                {
+                    "detail": "Please confirm your email address before placing an order. "
+                              "Check your inbox for the link, or ask for a new one.",
+                    "code": "email_unverified",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
         serializer = OrderCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = dict(serializer.validated_data)

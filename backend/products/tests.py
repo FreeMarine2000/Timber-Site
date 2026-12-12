@@ -20,6 +20,7 @@ from rest_framework.test import APIClient, APITestCase
 from . import fx
 from .money import Money
 from .models import (
+    AccountProfile,
     Category,
     ExchangeRateCache,
     OrderSnapshot,
@@ -329,6 +330,7 @@ class AccountTests(BaseCase):
         )
         self.assertEqual(signed_up.status_code, 201)
         rotated = signed_up.data["csrfToken"]  # login rotates the token
+        verify(get_user_model().objects.get(username="asha@example.com"))
 
         body = {"items": [{"product_id": self.oak.id}], "currency": "USD", **CUSTOMER}
         self.assertEqual(client.post("/api/orders/", body, format="json").status_code, 403)
@@ -343,6 +345,7 @@ class AccountTests(BaseCase):
         self.register("b@example.com", client=APIClient())
         user_a = get_user_model().objects.get(username="a@example.com")
         user_b = get_user_model().objects.get(username="b@example.com")
+        verify(user_a)
         self.client.logout()
 
         self.order([{"product_id": self.oak.id}])  # guest order
@@ -361,6 +364,12 @@ class AccountTests(BaseCase):
         self.assertEqual(self.client.get("/api/orders/mine/").status_code, 403)
         user_a.delete()
         self.assertEqual(OrderSnapshot.objects.count(), 2)  # orders outlive accounts
+
+
+def verify(user):
+    profile = AccountProfile.for_user(user)
+    profile.email_verified_at = timezone.now()
+    profile.save()
 
 
 def link_params(message):
@@ -422,6 +431,73 @@ class PasswordResetTests(BaseCase):
         self.user.save()
         self.assertEqual(self.request_reset("asha@example.com").status_code, 200)
         self.assertEqual(mail.outbox, [])
+
+
+class EmailVerificationTests(BaseCase):
+    def sign_up(self):
+        response = self.client.post(
+            "/api/auth/register/",
+            {"name": "Asha", "email": "asha@example.com", "password": "sawdust-and-glue-42"}, format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertFalse(response.data["user"]["email_verified"])
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("http://localhost:3000/verify-email?uid=", mail.outbox[0].body)
+        return link_params(mail.outbox[0])
+
+    def verify_link(self, link, client=None):
+        return (client or self.client).post("/api/auth/verify-email/", link, format="json")
+
+    def test_unverified_accounts_browse_but_cannot_order(self):
+        self.sign_up()
+        self.assertEqual(self.client.get("/api/products/").status_code, 200)
+        quote = self.client.post("/api/orders/quote/", {"items": [{"product_id": self.oak.id}], "currency": "USD"}, format="json")
+        self.assertEqual(quote.status_code, 200)
+        refused = self.order([{"product_id": self.oak.id}])
+        self.assertEqual(refused.status_code, 403)
+        self.assertEqual(refused.data["code"], "email_unverified")
+        self.assertEqual(OrderSnapshot.objects.count(), 0)
+
+        self.client.logout()  # guest checkout is not an account and is unchanged
+        self.assertEqual(self.order([{"product_id": self.oak.id}]).status_code, 201)
+
+    def test_link_verifies_once_from_any_browser(self):
+        link = self.sign_up()
+        self.assertEqual(self.verify_link({**link, "token": "bad-token"}).status_code, 400)
+        self.assertEqual(self.verify_link(link, client=APIClient()).status_code, 200)  # another device, signed out
+        self.assertTrue(self.client.get("/api/auth/me/").data["user"]["email_verified"])
+        self.assertEqual(self.order([{"product_id": self.oak.id}]).status_code, 201)
+        again = self.verify_link(link)
+        self.assertEqual(again.status_code, 200)
+        self.assertIn("already", again.data["detail"])
+
+    def test_verification_and_reset_tokens_are_not_interchangeable(self):
+        link = self.sign_up()
+        reset = self.client.post(
+            "/api/auth/password-reset/confirm/", {**link, "password": "planed-and-sanded-7"}, format="json",
+        )
+        self.assertEqual(reset.status_code, 400)
+        user = get_user_model().objects.get(username="asha@example.com")
+        from django.contrib.auth.tokens import default_token_generator
+        reset_token = {"uid": link["uid"], "token": default_token_generator.make_token(user)}
+        self.assertEqual(self.verify_link(reset_token).status_code, 400)
+
+    def test_resend(self):
+        self.assertEqual(self.client.post("/api/auth/verify-email/resend/").status_code, 403)  # signed out
+        self.sign_up()
+        response = self.client.post("/api/auth/verify-email/resend/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(self.verify_link(link_params(mail.outbox[1])).status_code, 200)
+        self.assertIn("already", self.client.post("/api/auth/verify-email/resend/").data["detail"])
+        self.assertEqual(len(mail.outbox), 2)
+
+    def test_accounts_from_before_verification_count_as_verified(self):
+        from importlib import import_module
+        from django.apps import apps
+        old = get_user_model().objects.create_user(username="old@example.com", email="old@example.com", password="x")
+        import_module("products.migrations.0010_existing_accounts_verified").mark_existing_accounts_verified(apps, None)
+        self.assertTrue(AccountProfile.for_user(old).email_verified)
 
 
 class CurrencyTests(BaseCase):

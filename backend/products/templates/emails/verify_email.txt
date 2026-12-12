@@ -1,0 +1,9 @@
+Hi {{ name }},
+
+Welcome to {{ site_name }}. Please confirm this is your email address by opening this link:
+
+{{ link|safe }}
+
+You need to confirm it before placing an order. The link expires in {{ valid_days }} days. If you did not create an account, ignore this email.
+
+{{ site_name }}

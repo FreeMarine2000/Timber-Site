@@ -10,6 +10,7 @@ import { toOrderItem, useCart } from '@/Context/CartContext';
 import { useCurrency } from '@/Context/CurrencyContext';
 import { useAuth } from '@/Context/AuthContext';
 import { apiErrorMessage, createOrder } from '@/lib/api';
+import VerifyEmailNotice from '@/components/VerifyEmailNotice';
 import { formatRate } from '@/lib/money';
 import { useQuote } from '@/lib/useQuote';
 import { useCanDraw, useSpecies } from '@/lib/species';
@@ -62,7 +63,9 @@ const formatRateNumber = (rate) => new Intl.NumberFormat('en-IN', { maximumFract
 export default function CartPage() {
   const { cart, loaded, updateQuantity, removeFromCart, clearCart } = useCart();
   const { currency, status: currencyStatus, unavailableCurrency, formatMoney } = useCurrency();
-  const { user, status: authStatus } = useAuth();
+  const { user, status: authStatus, refresh: refreshAuth } = useAuth();
+  // Accounts must confirm their email before ordering (guests need not).
+  const mustVerify = authStatus === 'signed-in' && user && !user.email_verified;
   const speciesList = useSpecies();
   const canDraw = useCanDraw();
   const swatchOf = (s) => (canDraw ? getWoodSwatch(s) : '');
@@ -142,6 +145,7 @@ export default function CartPage() {
         });
         setFieldErrors(errors);
       }
+      if (error?.response?.data?.code === 'email_unverified') refreshAuth().catch(() => {});
       setSubmitError(apiErrorMessage(error, 'We could not place your order. Please try again.'));
       setIsSubmitting(false);
     }
@@ -247,6 +251,7 @@ export default function CartPage() {
                 )}
                 {authStatus === 'signed-in' && <p className="text-sm text-stone-500">Signed in as {user?.email}. This order will appear in your account.</p>}
               </div>
+              <div className="mb-5 empty:hidden"><VerifyEmailNotice>Your cart is saved; you can place the order once it is confirmed.</VerifyEmailNotice></div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {FIELDS.map((f) => (
                   <div key={f.name} className={f.span === 2 ? 'sm:col-span-2' : ''}>
@@ -312,9 +317,10 @@ export default function CartPage() {
               )}
             </div>
 
-            <button type="submit" disabled={isSubmitting || priced.status !== 'ready'} className="mt-8 w-full inline-flex items-center justify-center gap-2 bg-white text-stone-900 dark:bg-stone-900 dark:text-white py-3 rounded-xl font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors disabled:opacity-60 disabled:cursor-not-allowed">
+            <button type="submit" disabled={isSubmitting || mustVerify || priced.status !== 'ready'} className="mt-8 w-full inline-flex items-center justify-center gap-2 bg-white text-stone-900 dark:bg-stone-900 dark:text-white py-3 rounded-xl font-semibold hover:bg-stone-100 dark:hover:bg-stone-800 transition-colors disabled:opacity-60 disabled:cursor-not-allowed">
               {isSubmitting ? 'Placing order…' : 'Place order'}
             </button>
+            {mustVerify && <p className="mt-4 text-xs text-white/80 dark:text-stone-600">Confirm your email address to place this order.</p>}
             {submitError && <p className="mt-4 text-xs text-red-300 dark:text-red-600" role="alert">{submitError}</p>}
             <p className="text-xs text-white/60 dark:text-stone-500 mt-4">
               You pay nothing now. We confirm stock and email you to arrange payment and delivery.

@@ -152,6 +152,16 @@ export const confirmPasswordReset = async ({ uid, token, password }) => {
   return response.data;
 };
 
+export const verifyEmail = async ({ uid, token }) => {
+  const response = await api.post('/auth/verify-email/', { uid, token });
+  return response.data;
+};
+
+export const resendVerification = async () => {
+  const response = await api.post('/auth/verify-email/resend/');
+  return response.data;
+};
+
 // --- Currency ---
 export const getLocationCurrency = async (location = {}) => {
   const headers = {};

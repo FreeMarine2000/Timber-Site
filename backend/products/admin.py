@@ -1,5 +1,6 @@
 from django.contrib import admin
 from .models import (
+    AccountProfile,
     Category,
     ExchangeRateCache,
     OrderSnapshot,
@@ -63,3 +64,10 @@ class OrderSnapshotAdmin(admin.ModelAdmin):
 class ExchangeRateCacheAdmin(admin.ModelAdmin):
     list_display = ['pair', 'rate', 'fetched_at']
     search_fields = ['pair']
+
+
+@admin.register(AccountProfile)
+class AccountProfileAdmin(admin.ModelAdmin):
+    list_display = ['user', 'email_verified_at']
+    search_fields = ['user__username', 'user__email']
+    raw_id_fields = ['user']
