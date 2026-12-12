@@ -1,0 +1,28 @@
+{% autoescape off %}Hi {{ order.customer_name }},
+
+Thanks for your order with {{ site_name }}. We have received it and will contact you to arrange payment and delivery.
+
+Order reference: {{ order.reference }}
+Placed: {{ order.created_at|date:"j F Y, H:i" }} UTC
+
+Items
+{% for item in items %}- {{ item.quantity }} x {{ item.name }}{% if item.board_feet %} ({{ item.board_feet }} board ft){% endif %}: {{ symbol }}{{ item.line_total }}
+{% endfor %}
+Subtotal: {{ symbol }}{{ order.subtotal }}
+Shipping: {{ symbol }}{{ order.shipping }}
+Tax: {{ symbol }}{{ order.tax }}
+Total: {{ symbol }}{{ order.total }} {{ order.currency }}
+
+Deliver to
+{{ order.customer_name }}
+{{ order.address_line1 }}{% if order.address_line2 %}
+{{ order.address_line2 }}{% endif %}
+{{ order.city }}{% if order.state %}, {{ order.state }}{% endif %} {{ order.postal_code }}
+{{ order.country }}
+
+View your order: {{ order_url }}
+
+No payment has been taken yet.
+
+{{ site_name }}
+{% endautoescape %}
