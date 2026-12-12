@@ -13,7 +13,15 @@ from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APITestCase
 
 from . import views
-from .models import Category, ExchangeRateCache, OrderSnapshot, Product, WoodSpecies
+from .models import (
+    Category,
+    ExchangeRateCache,
+    OrderSnapshot,
+    PricingSettings,
+    Product,
+    ShippingRule,
+    WoodSpecies,
+)
 from .pricing import (
     PricingError,
     board_feet_log,
@@ -133,6 +141,51 @@ class PricingTests(BaseCase):
         for items in bad:
             with self.subTest(items=items), self.assertRaises(PricingError):
                 price_order(items)
+
+
+class PricingDataTests(BaseCase):
+    """Shipping and tax come from the database, editable in admin."""
+
+    def cart(self):
+        return [{"product_id": self.oak.id, "quantity": 1}]  # $125.00
+
+    def test_seeded_values_are_the_old_ones(self):
+        self.assertEqual(PricingSettings.load().tax_rate, Decimal("0.0700"))
+        priced = price_order(self.cart())
+        self.assertEqual(priced["shipping"], Decimal("18.00"))
+        self.assertEqual(priced["tax"], Decimal("8.75"))
+
+    def test_tax_rate_is_read_from_settings(self):
+        settings = PricingSettings.load()
+        settings.tax_rate = Decimal("0.1800")
+        settings.save()
+        self.assertEqual(price_order(self.cart())["tax"], Decimal("22.50"))
+
+    def test_first_matching_shipping_rule_wins(self):
+        ShippingRule.objects.create(name="Free over $100", amount_usd=Decimal("0.00"),
+                                    min_subtotal_usd=Decimal("100.00"))
+        ShippingRule.objects.filter(name="Flat rate").update(sort_order=1)
+        self.assertEqual(price_order(self.cart())["shipping"], Decimal("0.00"))
+        small = [{"product_id": self.odd.id, "quantity": 1}]  # $33.30: below the free threshold
+        self.assertEqual(price_order(small)["shipping"], Decimal("18.00"))
+
+    def test_free_shipping_threshold_uses_the_usd_subtotal(self):
+        ShippingRule.objects.create(name="Free over $100", amount_usd=Decimal("0.00"),
+                                    min_subtotal_usd=Decimal("100.00"))
+        ShippingRule.objects.filter(name="Flat rate").update(sort_order=1)
+        # $33.30 is far more than 100 in rupees, but still under $100.
+        small = [{"product_id": self.odd.id, "quantity": 1}]
+        self.assertEqual(price_order(small, Decimal("90"))["shipping"], Decimal("1620.00"))
+
+    def test_no_shipping_rule_is_an_error_not_free_shipping(self):
+        ShippingRule.objects.update(is_active=False)
+        with self.assertRaises(PricingError):
+            price_order(self.cart())
+
+    def test_pricing_settings_stay_a_single_row(self):
+        PricingSettings(tax_rate=Decimal("0.0500"), exchange_rate_max_age_hours=24).save()
+        self.assertEqual(PricingSettings.objects.count(), 1)
+        self.assertEqual(PricingSettings.load().tax_rate, Decimal("0.0500"))
 
 
 class OrderApiTests(BaseCase):

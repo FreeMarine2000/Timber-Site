@@ -1,6 +1,9 @@
 import uuid
+from decimal import Decimal
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 class Category(models.Model):
@@ -44,7 +47,10 @@ class WoodSpecies(models.Model):
 
     key = models.SlugField(unique=True)
     name = models.CharField(max_length=100)
-    price_per_board_foot = models.DecimalField(max_digits=8, decimal_places=2)
+    price_per_board_foot = models.DecimalField(
+        max_digits=8, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))],
+        help_text="USD per board foot.",
+    )
     color = models.CharField(max_length=7, default='#c19a6b')
     roughness = models.FloatField(default=0.7)
     # Parameters for the generated grain texture in the 3D configurator.
@@ -55,6 +61,70 @@ class WoodSpecies(models.Model):
     class Meta:
         verbose_name_plural = "Wood species"
         ordering = ['sort_order', 'name']
+
+    def __str__(self):
+        return self.name
+
+
+class PricingSettings(models.Model):
+    """Shop-wide pricing values, edited in Django admin. Exactly one row (pk=1).
+
+    The row is created by a data migration. There are deliberately no defaults
+    here: prices and rates live in the database, not in code.
+    """
+
+    tax_rate = models.DecimalField(
+        max_digits=5,
+        decimal_places=4,
+        validators=[MinValueValidator(Decimal("0")), MaxValueValidator(Decimal("1"))],
+        help_text="Charged on the order subtotal, as a fraction: 0.0700 is 7%.",
+    )
+    exchange_rate_max_age_hours = models.PositiveIntegerField(
+        validators=[MinValueValidator(1)],
+        help_text="A stored exchange rate older than this is shown as stale.",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Pricing settings"
+        verbose_name_plural = "Pricing settings"
+
+    def __str__(self):
+        return "Pricing settings"
+
+    def save(self, *args, **kwargs):
+        self.pk = 1  # a singleton: every save updates the one row
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def load(cls):
+        try:
+            return cls.objects.get(pk=1)
+        except cls.DoesNotExist:
+            raise ImproperlyConfigured("Pricing settings are missing: run `manage.py migrate`.")
+
+
+class ShippingRule(models.Model):
+    """A shipping charge in USD. The first active rule (by sort order) whose
+    minimum subtotal the order reaches is the one charged."""
+
+    name = models.CharField(max_length=100)
+    amount_usd = models.DecimalField(
+        max_digits=10, decimal_places=2, validators=[MinValueValidator(Decimal("0"))],
+    )
+    min_subtotal_usd = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0"))],
+        help_text="Applies when the order subtotal (USD) is at least this. Empty means any order.",
+    )
+    is_active = models.BooleanField(default=True)
+    sort_order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["sort_order", "id"]
 
     def __str__(self):
         return self.name

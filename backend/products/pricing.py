@@ -6,13 +6,10 @@ line, so the saved parts of an order always add up to its saved total.
 import math
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
-from .models import Product, WoodSpecies
+from .models import PricingSettings, Product, ShippingRule, WoodSpecies
 
 CENT = Decimal("0.01")
 BF_PLACES = Decimal("0.001")
-
-SHIPPING_FLAT_USD = Decimal("18.00")
-TAX_RATE = Decimal("0.07")
 
 MAX_LINES = 50
 MAX_PIECES_PER_LINE = 200
@@ -26,6 +23,14 @@ MAX_COORD_IN = Decimal("600")
 
 class PricingError(ValueError):
     """The submitted items cannot be priced (bad shape, unknown product...)."""
+
+
+def shipping_usd_for(subtotal_usd):
+    """The charge of the first active shipping rule this USD subtotal reaches."""
+    for rule in ShippingRule.objects.filter(is_active=True):
+        if rule.min_subtotal_usd is None or subtotal_usd >= rule.min_subtotal_usd:
+            return rule.amount_usd
+    raise PricingError("Shipping is not available for this order. Please contact us.")
 
 
 def money(value):
@@ -195,7 +200,7 @@ def _price_custom_line(item, species_by_key):
 
 
 def price_order(items, rate=Decimal("1")):
-    """Price `items` from the catalogue and species rates.
+    """Price `items` from the catalogue, species rates, shipping rules and tax.
 
     `rate` converts USD into the order currency. Returns a dict with `items`
     (JSON-safe priced lines) and Decimal `subtotal`, `shipping`, `tax`, `total`.
@@ -221,6 +226,7 @@ def price_order(items, rate=Decimal("1")):
 
     lines = []
     subtotal = Decimal(0)
+    subtotal_usd = Decimal(0)  # chooses the shipping rule, whatever the order currency
     for item in items:
         quantity = _quantity(item.get("quantity", 1))
         kind = item.get("kind", "product")
@@ -241,14 +247,16 @@ def price_order(items, rate=Decimal("1")):
         else:
             raise PricingError("Item kind must be product or custom.")
 
-        unit_price = money(line.pop("unit_price_usd") * rate)
+        unit_price_usd = line.pop("unit_price_usd")
+        subtotal_usd += money(unit_price_usd) * quantity
+        unit_price = money(unit_price_usd * rate)
         line_total = unit_price * quantity
         subtotal += line_total
         line.update(quantity=quantity, unit_price=str(unit_price), line_total=str(line_total))
         lines.append(line)
 
-    shipping = money(SHIPPING_FLAT_USD * rate)
-    tax = money(subtotal * TAX_RATE)
+    shipping = money(shipping_usd_for(subtotal_usd) * rate)
+    tax = money(subtotal * PricingSettings.load().tax_rate)
     return {
         "items": lines,
         "subtotal": subtotal,

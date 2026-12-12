@@ -19,7 +19,7 @@ from pathlib import Path
 from django.core.cache import cache
 from rest_framework.test import APITestCase
 
-from .models import Category, ExchangeRateCache, Product, WoodSpecies
+from .models import Category, ExchangeRateCache, PricingSettings, Product, ShippingRule, WoodSpecies
 
 SNAPSHOT_DIR = Path(__file__).resolve().parent / "snapshots"
 UPDATE = os.environ.get("UPDATE_SNAPSHOTS") == "1"
@@ -80,7 +80,12 @@ class QuoteSnapshotTests(APITestCase):
         self.set_up_pricing()
 
     def set_up_pricing(self):
-        """Hook for the shop-wide pricing data (shipping and tax) the snapshots assume."""
+        """The shop-wide pricing the snapshots were recorded with: $18 flat, 7% tax."""
+        settings = PricingSettings.load()
+        settings.tax_rate = Decimal("0.0700")
+        settings.save()
+        ShippingRule.objects.all().delete()
+        ShippingRule.objects.create(name="Snapshot flat rate", amount_usd=Decimal("18.00"))
 
     def check(self, name, items, currency="USD"):
         response = self.client.post("/api/orders/quote/", {"items": items, "currency": currency}, format="json")

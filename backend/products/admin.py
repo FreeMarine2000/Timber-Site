@@ -1,5 +1,13 @@
 from django.contrib import admin
-from .models import Category, Product, OrderSnapshot, ExchangeRateCache, WoodSpecies
+from .models import (
+    Category,
+    ExchangeRateCache,
+    OrderSnapshot,
+    PricingSettings,
+    Product,
+    ShippingRule,
+    WoodSpecies,
+)
 
 @admin.register(Category)
 class CategoryAdmin(admin.ModelAdmin):
@@ -19,6 +27,26 @@ class WoodSpeciesAdmin(admin.ModelAdmin):
     list_display = ['name', 'key', 'price_per_board_foot', 'is_active', 'sort_order']
     list_editable = ['price_per_board_foot', 'is_active', 'sort_order']
     prepopulated_fields = {'key': ('name',)}
+
+
+@admin.register(PricingSettings)
+class PricingSettingsAdmin(admin.ModelAdmin):
+    """One row, seeded by a migration: it can be edited but not added or deleted."""
+
+    list_display = ['__str__', 'tax_rate', 'exchange_rate_max_age_hours', 'updated_at']
+    readonly_fields = ['updated_at']
+
+    def has_add_permission(self, request):
+        return not PricingSettings.objects.exists()
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(ShippingRule)
+class ShippingRuleAdmin(admin.ModelAdmin):
+    list_display = ['name', 'amount_usd', 'min_subtotal_usd', 'is_active', 'sort_order']
+    list_editable = ['amount_usd', 'min_subtotal_usd', 'is_active', 'sort_order']
 
 
 @admin.register(OrderSnapshot)
