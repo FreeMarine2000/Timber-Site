@@ -1,10 +1,15 @@
+import json
+import os
+import subprocess
+import sys
 from decimal import Decimal
+from pathlib import Path
 from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APITestCase
 
 from . import views
@@ -294,3 +299,51 @@ class CurrencyTests(BaseCase):
             self.assertEqual(views.get_usd_to_inr_rate()[0], Decimal("91.5"))
             self.assertEqual(views.get_usd_to_inr_rate()[0], Decimal("91.5"))
             self.assertEqual(fetch.call_count, 1)
+
+
+class SettingsFromEnvironmentTests(SimpleTestCase):
+    """Settings are read once at import, so load them in a fresh interpreter."""
+
+    SCRIPT = (
+        "import json, django; from django.conf import settings; django.setup(); "
+        "print(json.dumps({'debug': settings.DEBUG, 'ssl': settings.SECURE_SSL_REDIRECT, "
+        "'hsts': settings.SECURE_HSTS_SECONDS, 'cookie': settings.SESSION_COOKIE_SECURE, "
+        "'db': settings.DATABASES['default']['ENGINE'], 'csrf': settings.CSRF_TRUSTED_ORIGINS}))"
+    )
+
+    def load(self, **env):
+        # Real environment variables beat backend/.env, so these override it.
+        full_env = {**os.environ, "DJANGO_SETTINGS_MODULE": "timber_backend.settings", **env}
+        return subprocess.run(
+            [sys.executable, "-c", self.SCRIPT],
+            cwd=Path(__file__).resolve().parent.parent,
+            env=full_env, capture_output=True, text=True, timeout=60,
+        )
+
+    def test_production_refuses_to_start_without_secret_key(self):
+        result = self.load(DJANGO_DEBUG="False", DJANGO_SECRET_KEY="")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("DJANGO_SECRET_KEY must be set", result.stderr)
+
+    def test_production_turns_on_https_settings_and_reads_database_url(self):
+        result = self.load(
+            DJANGO_DEBUG="False",
+            DJANGO_SECRET_KEY="test-only-not-a-real-key-" + "x" * 40,
+            DATABASE_URL="postgres://u:p@db.example.com:5432/timber",
+            CSRF_TRUSTED_ORIGINS="https://api.example.com",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        loaded = json.loads(result.stdout)
+        self.assertFalse(loaded["debug"])
+        self.assertTrue(loaded["ssl"])
+        self.assertTrue(loaded["cookie"])
+        self.assertGreater(loaded["hsts"], 0)
+        self.assertEqual(loaded["db"], "django.db.backends.postgresql")
+        self.assertEqual(loaded["csrf"], ["https://api.example.com"])
+
+    def test_development_boots_without_secret_key(self):
+        result = self.load(DJANGO_DEBUG="True", DJANGO_SECRET_KEY="", DATABASE_URL="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        loaded = json.loads(result.stdout)
+        self.assertFalse(loaded["ssl"])
+        self.assertEqual(loaded["db"], "django.db.backends.sqlite3")
