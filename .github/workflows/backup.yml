@@ -1,0 +1,57 @@
+# Weekly backup of the production database (Neon), kept as an encrypted
+# artifact for 90 days. This repository is public: artifacts can be downloaded
+# by anyone who can read it, so the dump is encrypted before upload.
+# Needs repository secrets DATABASE_URL (Neon's direct connection, not the
+# -pooler one) and BACKUP_PASSPHRASE. Restoring is described in DEPLOY.md.
+name: Back up database
+
+on:
+  schedule:
+    - cron: "0 21 * * 6"   # Saturday 21:00 UTC (Sunday 02:30 in India)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup
+
+env:
+  # pg_dump must be at least the server's major version; 18 dumps Postgres 14-18.
+  PG_CLIENT_IMAGE: postgres:18
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - name: Check the secrets are set
+        run: |
+          test -n "$DATABASE_URL" || { echo "Add the DATABASE_URL repository secret (DEPLOY.md)."; exit 1; }
+          test -n "$BACKUP_PASSPHRASE" || { echo "Add the BACKUP_PASSPHRASE repository secret (DEPLOY.md)."; exit 1; }
+      - name: Dump and encrypt
+        run: |
+          set -o pipefail
+          name="timber-$(date -u +%Y-%m-%d).dump.enc"
+          docker run --rm -e DATABASE_URL "$PG_CLIENT_IMAGE" \
+              sh -c 'pg_dump --format=custom --no-owner --no-privileges "$DATABASE_URL"' \
+            | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -salt \
+                -pass env:BACKUP_PASSPHRASE -out "$name"
+          echo "BACKUP_FILE=$name" >> "$GITHUB_ENV"
+      - name: Check the backup can be read back
+        run: |
+          set -o pipefail
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 \
+              -pass env:BACKUP_PASSPHRASE -in "$BACKUP_FILE" \
+            | docker run --rm -i "$PG_CLIENT_IMAGE" pg_restore --list > contents.txt
+          grep -q "TABLE DATA public products_ordersnapshot" contents.txt
+          echo "$(grep -c 'TABLE DATA' contents.txt) tables, $(du -h "$BACKUP_FILE" | cut -f1) encrypted"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.BACKUP_FILE }}
+          path: ${{ env.BACKUP_FILE }}
+          retention-days: 90
+          if-no-files-found: error

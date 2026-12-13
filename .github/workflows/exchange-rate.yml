@@ -1,0 +1,40 @@
+# Stores today's USD -> INR rate in the production database (Neon), once a day.
+# Needs the repository secret DATABASE_URL (see DEPLOY.md).
+name: Refresh exchange rate
+
+on:
+  schedule:
+    - cron: "30 0 * * *"   # 00:30 UTC (06:00 in India), daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: exchange-rate
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      DJANGO_DEBUG: "False"
+    steps:
+      - name: Check the secret is set
+        run: test -n "$DATABASE_URL" || { echo "Add the DATABASE_URL repository secret (DEPLOY.md)."; exit 1; }
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: pip install -r requirements.txt
+      - name: Refresh the rate
+        # The command signs nothing, so a throwaway secret key is enough.
+        run: |
+          export DJANGO_SECRET_KEY="$(openssl rand -hex 40)"
+          python manage.py refresh_exchange_rate
