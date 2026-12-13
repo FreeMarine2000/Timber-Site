@@ -1,0 +1,55 @@
+# Render Blueprint for the backend: Render dashboard -> New -> Blueprint ->
+# pick this repository. See DEPLOY.md for every value it asks for.
+# The database is Neon (Render's free Postgres expires), so none is defined here.
+services:
+  - type: web
+    name: timber-api
+    runtime: python
+    plan: free
+    # Same region as the Neon project (Neon: AWS Asia Pacific, Singapore).
+    region: singapore
+    rootDir: backend
+    branch: main
+    # Deploy each push to main once its GitHub checks (CI) have passed.
+    autoDeployTrigger: checksPass
+    # Free services have no pre-deploy step, so migrations run in the build.
+    buildCommand: >-
+      pip install -r requirements.txt &&
+      python manage.py collectstatic --no-input &&
+      python manage.py migrate --no-input &&
+      python manage.py createcachetable
+    startCommand: gunicorn timber_backend.wsgi --bind 0.0.0.0:$PORT --workers 2 --timeout 60 --access-logfile -
+    # Answered without touching the database (products/middleware.py).
+    healthCheckPath: /healthz
+    envVars:
+      # Must be a full version here; Render's default would be 3.14.
+      - key: PYTHON_VERSION
+        value: 3.13.5
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_DEBUG
+        value: "False"
+      - key: DJANGO_BEHIND_TLS_PROXY
+        value: "True"
+      # visitor -> Vercel -> Render -> Django (README, "Accounts and sign-in").
+      - key: NUM_PROXIES
+        value: "2"
+      - key: CACHE_BACKEND
+        value: db
+      - key: DATABASE_CONN_MAX_AGE
+        value: "60"
+      - key: SITE_NAME
+        value: TimberCraft
+      # Asked for when the Blueprint is created (values in DEPLOY.md):
+      - key: DATABASE_URL          # Neon, direct connection, ?sslmode=require
+        sync: false
+      - key: FRONTEND_URL          # https://<your-site>.vercel.app
+        sync: false
+      - key: DJANGO_ALLOWED_HOSTS  # <your-site>.vercel.app (the onrender host is added automatically)
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: DEFAULT_FROM_EMAIL    # TimberCraft <onboarding@resend.dev> until you verify a domain
+        sync: false
+      - key: ORDER_NOTIFY_EMAIL    # your own address, blind-copied on order emails
+        sync: false
