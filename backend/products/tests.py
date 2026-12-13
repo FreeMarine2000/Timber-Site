@@ -648,6 +648,51 @@ class BehindTheFrontendProxyTests(BaseCase):
 
 
 
+def resend_reply(status, body):
+    import requests
+    response = requests.Response()
+    response.status_code = status
+    response._content = json.dumps(body).encode()
+    response.headers["Content-Type"] = "application/json"
+    return response
+
+
+@override_settings(
+    EMAIL_BACKEND="anymail.backends.resend.EmailBackend",
+    ANYMAIL={"RESEND_API_KEY": "re_test_not_a_real_key"},
+    DEFAULT_FROM_EMAIL="TimberCraft <onboarding@resend.dev>",
+)
+class ResendEmailTests(BaseCase):
+    """Email through Resend's HTTP API, as on Render (no real request is made)."""
+
+    def register(self):
+        return self.client.post(
+            "/api/auth/register/",
+            {"name": "Asha", "email": "asha@example.com", "password": "sawdust-and-glue-42"}, format="json",
+        )
+
+    def test_verification_email_goes_to_resend_from_the_configured_sender(self):
+        with mock.patch("requests.Session.request", return_value=resend_reply(200, {"id": "abc"})) as send:
+            self.assertEqual(self.register().status_code, 201)
+        self.assertEqual(send.call_count, 1)
+        call = dict(zip(("method", "url"), send.call_args.args), **send.call_args.kwargs)
+        self.assertEqual((call["method"].upper(), call["url"]), ("POST", "https://api.resend.com/emails"))
+        self.assertEqual(call["headers"]["Authorization"], "Bearer re_test_not_a_real_key")
+        payload = json.loads(call["data"])
+        self.assertEqual(payload["from"], "TimberCraft <onboarding@resend.dev>")
+        self.assertEqual(payload["to"], ["asha@example.com"])
+        self.assertIn("/verify-email?uid=", payload["text"])
+
+    def test_a_refused_email_does_not_break_sign_up_or_orders(self):
+        # Resend's test sender only delivers to the account owner's address.
+        refused = resend_reply(403, {"statusCode": 403, "name": "validation_error",
+                                     "message": "You can only send testing emails to your own email address"})
+        with mock.patch("requests.Session.request", return_value=refused), self.assertLogs("products.emails", "ERROR"):
+            self.assertEqual(self.register().status_code, 201)
+            self.client.logout()
+            self.assertEqual(self.order([{"product_id": self.oak.id}]).status_code, 201)  # guest order
+
+
 class HealthCheckTests(BaseCase):
     @override_settings(ALLOWED_HOSTS=["timber-api.onrender.com"], SECURE_SSL_REDIRECT=True)
     def test_healthz_answers_any_host_over_plain_http_without_the_database(self):
@@ -1131,6 +1176,18 @@ class SettingsFromEnvironmentTests(SimpleTestCase):
         self.assertTrue(loaded["cookie"])
         self.assertEqual(loaded["cache"], "django.core.cache.backends.db.DatabaseCache")
         self.assertEqual(loaded["proxies"], 2)
+
+    def test_email_backend_follows_the_environment(self):
+        script = "import django; from django.conf import settings; django.setup(); print(settings.EMAIL_BACKEND)"
+        def backend(**env):
+            full_env = {**os.environ, "DJANGO_SETTINGS_MODULE": "timber_backend.settings", "DJANGO_DEBUG": "True",
+                        "RESEND_API_KEY": "", "EMAIL_HOST": "", **env}
+            return subprocess.run([sys.executable, "-c", script], cwd=Path(__file__).resolve().parent.parent,
+                                  env=full_env, capture_output=True, text=True, timeout=60, check=True).stdout.strip()
+        self.assertEqual(backend(RESEND_API_KEY="re_x", EMAIL_HOST="smtp.example.com"),
+                         "anymail.backends.resend.EmailBackend")
+        self.assertEqual(backend(EMAIL_HOST="smtp.example.com"), "django.core.mail.backends.smtp.EmailBackend")
+        self.assertEqual(backend(), "django.core.mail.backends.console.EmailBackend")
 
     def test_render_host_is_allowed_and_static_files_are_hashed(self):
         result = self.load(

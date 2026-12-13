@@ -229,19 +229,35 @@ REST_FRAMEWORK = {
 
 # --- Email ------------------------------------------------------------------
 
-# Without EMAIL_HOST, messages are printed to the server console.
+# How emails leave, first match wins:
+# - RESEND_API_KEY set: Resend's HTTP API (via django-anymail). Use this on
+#   Render, whose free plan blocks outgoing SMTP.
+# - EMAIL_HOST set: SMTP.
+# - neither: printed to the server console (development).
+RESEND_API_KEY = config("RESEND_API_KEY", default="")
 EMAIL_HOST = config("EMAIL_HOST", default="")
 EMAIL_PORT = config("EMAIL_PORT", default=587, cast=int)
 EMAIL_HOST_USER = config("EMAIL_HOST_USER", default="")
 EMAIL_HOST_PASSWORD = config("EMAIL_HOST_PASSWORD", default="")
 EMAIL_USE_TLS = config("EMAIL_USE_TLS", default=True, cast=bool)
 EMAIL_TIMEOUT = 10
-EMAIL_BACKEND = (
-    "django.core.mail.backends.smtp.EmailBackend"
-    if EMAIL_HOST
-    else "django.core.mail.backends.console.EmailBackend"
-)
+if RESEND_API_KEY:
+    EMAIL_BACKEND = "anymail.backends.resend.EmailBackend"
+    ANYMAIL = {
+        "RESEND_API_KEY": RESEND_API_KEY,
+        # Emails are sent while the customer waits; don't hang on Resend.
+        "REQUESTS_TIMEOUT": EMAIL_TIMEOUT,
+    }
+elif EMAIL_HOST:
+    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+else:
+    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+# The sender of every email. With Resend it must be on a domain verified in
+# Resend, or Resend's test sender (onboarding@resend.dev) until you have one.
+# Adding a domain later means changing only this value.
 DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="orders@localhost")
+# Sender of error emails Django itself sends (none are configured today).
+SERVER_EMAIL = DEFAULT_FROM_EMAIL
 # Optional: the shop's own address, blind-copied on every order email.
 ORDER_NOTIFY_EMAIL = config("ORDER_NOTIFY_EMAIL", default="")
 SITE_NAME = config("SITE_NAME", default="TimberCraft")
