@@ -51,5 +51,5 @@ services:
         sync: false
       - key: DEFAULT_FROM_EMAIL    # TimberCraft <onboarding@resend.dev> until you verify a domain
         sync: false
-      - key: ORDER_NOTIFY_EMAIL    # your own address, blind-copied on order emails
+      - key: ORDER_NOTIFY_EMAIL    # your own address: a copy of every order email
         sync: false

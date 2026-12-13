@@ -93,7 +93,7 @@ example a daily Render cron job).
   `order.transition_to(status, by=user, note="...")`. Writing `status` directly (for example
   `queryset.update(status=...)`) skips the checks, the history, the emails and the stock.
 - **Emails.** Each change to confirmed, ready, completed or cancelled emails the customer
-  (blind-copied to `ORDER_NOTIFY_EMAIL`), with a link to the order page and the change's note
+  (with a separate copy to `ORDER_NOTIFY_EMAIL`), with a link to the order page and the change's note
   if there is one. A mail failure never undoes the change.
 - **Stock.** Each product's stock is the number of units left to sell. Placing an order
   takes stock for its products, all or nothing; if any product is short, the order is
@@ -229,7 +229,7 @@ the files.
 | `EMAIL_HOST` | empty | SMTP host. With neither this nor `RESEND_API_KEY`, emails are printed to the console. |
 | `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` | `587`, empty, empty, `True` | SMTP connection. |
 | `DEFAULT_FROM_EMAIL` | `orders@localhost` | Sender of every email. With Resend: an address on a verified domain, or `onboarding@resend.dev` until then. |
-| `ORDER_NOTIFY_EMAIL` | empty | Optional shop address, blind-copied on every order email. |
+| `ORDER_NOTIFY_EMAIL` | empty | Optional shop address. Gets its own copy of every order email. |
 | `SITE_NAME` | `TimberCraft` | Name used in emails. |
 | `FRONTEND_URL` | `http://localhost:3000` | The frontend's address: links in emails, and the default trusted CSRF origin. |
 | `DJANGO_BEHIND_TLS_PROXY` | `False` | Set `True` when a TLS-terminating proxy (e.g. Render) is always in front, so HTTPS is detected. |

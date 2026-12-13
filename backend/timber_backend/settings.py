@@ -258,7 +258,8 @@ else:
 DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="orders@localhost")
 # Sender of error emails Django itself sends (none are configured today).
 SERVER_EMAIL = DEFAULT_FROM_EMAIL
-# Optional: the shop's own address, blind-copied on every order email.
+# Optional: the shop's own address. Gets its own copy of every order email
+# (a separate message, so a refused customer address never blocks it).
 ORDER_NOTIFY_EMAIL = config("ORDER_NOTIFY_EMAIL", default="")
 SITE_NAME = config("SITE_NAME", default="TimberCraft")
 # Links in emails use FRONTEND_URL (above).

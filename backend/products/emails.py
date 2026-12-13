@@ -9,6 +9,36 @@ logger = logging.getLogger(__name__)
 CURRENCY_SYMBOLS = {"USD": "$", "INR": "₹"}
 
 
+def _send_with_shop_copy(subject, text, html, to, what):
+    """Send one email to the customer and, separately, a copy to the shop.
+
+    The copy is its own message (not a Bcc), so a provider refusing the
+    customer's address (Resend's test sender delivers only to the account
+    owner) can't stop the shop hearing about the order. Never raises; returns
+    True when the customer's message was handed to the mail backend.
+    """
+    sent = True
+    try:
+        message = EmailMultiAlternatives(subject=subject, body=text, from_email=settings.DEFAULT_FROM_EMAIL, to=to)
+        message.attach_alternative(html, "text/html")
+        message.send()
+    except Exception:
+        logger.exception("Could not send %s", what)
+        sent = False
+    if settings.ORDER_NOTIFY_EMAIL:
+        try:
+            copy = EmailMultiAlternatives(
+                subject=f"[Copy to shop] {subject}", body=text,
+                from_email=settings.DEFAULT_FROM_EMAIL, to=[settings.ORDER_NOTIFY_EMAIL],
+                reply_to=to,
+            )
+            copy.attach_alternative(html, "text/html")
+            copy.send()
+        except Exception:
+            logger.exception("Could not send the shop's copy of %s", what)
+    return sent
+
+
 def send_order_received_email(order):
     """Email the customer (and optionally the shop) that an order arrived.
 
@@ -26,19 +56,15 @@ def send_order_received_email(order):
         "order_url": f"{settings.FRONTEND_URL}/order-confirmation?ref={order.reference}",
     }
     try:
-        message = EmailMultiAlternatives(
-            subject=f"{settings.SITE_NAME}: we received your order {str(order.reference)[:8].upper()}",
-            body=render_to_string("emails/order_received.txt", context),
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            to=[order.email],
-            bcc=[settings.ORDER_NOTIFY_EMAIL] if settings.ORDER_NOTIFY_EMAIL else None,
-        )
-        message.attach_alternative(render_to_string("emails/order_received.html", context), "text/html")
-        message.send()
-        return True
+        text = render_to_string("emails/order_received.txt", context)
+        html = render_to_string("emails/order_received.html", context)
     except Exception:
-        logger.exception("Could not send order email for %s", order.reference)
+        logger.exception("Could not render order email for %s", order.reference)
         return False
+    return _send_with_shop_copy(
+        f"{settings.SITE_NAME}: we received your order {str(order.reference)[:8].upper()}",
+        text, html, [order.email], f"order email for {order.reference}",
+    )
 
 
 def send_account_email(user, subject, template, link, **extra):
@@ -100,16 +126,12 @@ def send_order_status_email(change):
         "order_url": f"{settings.FRONTEND_URL}/order-confirmation?ref={order.reference}",
     }
     try:
-        email = EmailMultiAlternatives(
-            subject=f"{settings.SITE_NAME}: {headline.lower()} ({str(order.reference)[:8].upper()})",
-            body=render_to_string("emails/order_status.txt", context),
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            to=[order.email],
-            bcc=[settings.ORDER_NOTIFY_EMAIL] if settings.ORDER_NOTIFY_EMAIL else None,
-        )
-        email.attach_alternative(render_to_string("emails/order_status.html", context), "text/html")
-        email.send()
-        return True
+        text = render_to_string("emails/order_status.txt", context)
+        html = render_to_string("emails/order_status.html", context)
     except Exception:
-        logger.exception("Could not send %s email for %s", change.to_status, order.reference)
+        logger.exception("Could not render %s email for %s", change.to_status, order.reference)
         return False
+    return _send_with_shop_copy(
+        f"{settings.SITE_NAME}: {headline.lower()} ({str(order.reference)[:8].upper()})",
+        text, html, [order.email], f"{change.to_status} email for {order.reference}",
+    )

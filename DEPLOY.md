@@ -63,7 +63,7 @@ delivers only to your own Resend account's address. See "Email without a domain"
    | `DJANGO_ALLOWED_HOSTS` | `<your-site>.vercel.app` (no `https://`). The `onrender.com` host is added automatically. |
    | `RESEND_API_KEY` | `RESEND_KEY` |
    | `DEFAULT_FROM_EMAIL` | `TimberCraft <onboarding@resend.dev>` |
-   | `ORDER_NOTIFY_EMAIL` | Your Resend account's email. It gets a copy of every order email. |
+   | `ORDER_NOTIFY_EMAIL` | Your Resend account's email. It gets its own copy of every order email: this is how you hear about orders. |
 
 4. Click **Apply**. The first build installs the backend, runs the database migrations on
    Neon and starts it. This takes a few minutes.
@@ -150,6 +150,9 @@ cd backend
      does the copy to `ORDER_NOTIFY_EMAIL`.
    - In the admin, use **Mark confirmed**. A status email arrives.
    - Then use **Cancel order** to give the stock back.
+   - Place a guest order (signed out) with any other email address. Its customer email is
+     refused while you have no domain, but the shop's copy must still reach
+     `ORDER_NOTIFY_EMAIL`. Cancel it in the admin afterwards.
 5. **Rate limit from two networks:** this checks that limits apply per visitor
    (`NUM_PROXIES=2`).
    - On your Wi-Fi, sign in 11 times in a minute with a wrong password and a different
@@ -185,7 +188,7 @@ cd backend
 | `DJANGO_ALLOWED_HOSTS` | `<your-site>.vercel.app` |
 | `RESEND_API_KEY` | Resend key with Sending access. |
 | `DEFAULT_FROM_EMAIL` | `TimberCraft <onboarding@resend.dev>`, later an address on your domain. |
-| `ORDER_NOTIFY_EMAIL` | Your address, for a copy of every order email. |
+| `ORDER_NOTIFY_EMAIL` | Your address, for your own copy of every order email. |
 
 Render also sets `RENDER_EXTERNAL_HOSTNAME`, which the backend adds to its allowed hosts.
 
@@ -226,7 +229,8 @@ With Resend's test sender, email reaches only your own Resend address. So until 
 verify a domain:
 
 - **Customers get no emails.** They don't receive confirmation, password-reset or order
-  emails. Each failure is logged on Render; sign-up and orders still succeed.
+  emails. Each failure is logged on Render; sign-up and orders still succeed, and your
+  shop copy (`ORDER_NOTIFY_EMAIL`) still arrives, so you can contact them yourself.
 - **Customers with an account can't place orders.** Their account can't be verified, and
   verification is required to order. Guest checkout works for everyone.
 

@@ -249,17 +249,26 @@ class OrderApiTests(BaseCase):
         self.assertEqual(OrderSnapshot.objects.count(), 1)
 
     def test_one_email_per_order(self):
-        with self.settings(ORDER_NOTIFY_EMAIL="shop@example.com"):
-            response = self.order([{"product_id": self.oak.id}])
+        response = self.order([{"product_id": self.oak.id}])
         self.assertTrue(response.data["email_sent"])
         self.assertEqual(len(mail.outbox), 1)
         message = mail.outbox[0]
         self.assertEqual(message.to, ["asha@example.com"])
-        self.assertEqual(message.bcc, ["shop@example.com"])
+        self.assertEqual(message.bcc, [])
         self.assertIn(response.data["reference"], message.body)
         self.assertIn("Oak Planks", message.body)
         self.assertIn("151.75", message.body)
         self.assertEqual(message.alternatives[0][1], "text/html")
+
+    def test_the_shop_gets_its_own_copy(self):
+        with self.settings(ORDER_NOTIFY_EMAIL="shop@example.com"):
+            self.order([{"product_id": self.oak.id}])
+        customer, shop = mail.outbox
+        self.assertEqual((customer.to, customer.bcc), (["asha@example.com"], []))
+        self.assertEqual(shop.to, ["shop@example.com"])
+        self.assertEqual(shop.reply_to, ["asha@example.com"])
+        self.assertTrue(shop.subject.startswith("[Copy to shop] "))
+        self.assertEqual(shop.body, customer.body)
 
     def test_mail_failure_does_not_lose_the_order(self):
         with mock.patch("products.emails.EmailMultiAlternatives.send", side_effect=OSError("smtp down")):
@@ -682,6 +691,23 @@ class ResendEmailTests(BaseCase):
         self.assertEqual(payload["from"], "TimberCraft <onboarding@resend.dev>")
         self.assertEqual(payload["to"], ["asha@example.com"])
         self.assertIn("/verify-email?uid=", payload["text"])
+
+    @override_settings(ORDER_NOTIFY_EMAIL="owner@example.com")
+    def test_the_shop_hears_of_an_order_even_when_the_customer_email_is_refused(self):
+        # Resend's test sender: only the account owner's address is accepted.
+        def resend(method, url, **kwargs):
+            to = json.loads(kwargs["data"])["to"]
+            if to == ["owner@example.com"]:
+                return resend_reply(200, {"id": "ok"})
+            return resend_reply(403, {"statusCode": 403, "name": "validation_error",
+                                      "message": "You can only send testing emails to your own email address"})
+        with mock.patch("requests.Session.request", side_effect=resend) as send, \
+                self.assertLogs("products.emails", "ERROR"):
+            response = self.order([{"product_id": self.oak.id}])  # guest, asha@example.com
+        self.assertEqual(response.status_code, 201)
+        self.assertFalse(response.data["email_sent"])  # the customer's was refused
+        recipients = [json.loads(c.kwargs["data"])["to"] for c in send.call_args_list]
+        self.assertEqual(recipients, [["asha@example.com"], ["owner@example.com"]])
 
     def test_a_refused_email_does_not_break_sign_up_or_orders(self):
         # Resend's test sender only delivers to the account owner's address.
