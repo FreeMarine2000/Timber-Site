@@ -13,6 +13,7 @@ from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
 from django.core.management import CommandError, call_command
+from django.conf import settings
 from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
@@ -576,6 +577,72 @@ class AccountRateLimitTests(BaseCase):
         self.assertIn("Retry-After", response.headers)
 
 
+# Production: visitor -> Vercel -> Render -> Django. Vercel sets X-Forwarded-For
+# to the visitor; Render may append the address it got the request from.
+BEHIND_VERCEL_AND_RENDER = {**settings.REST_FRAMEWORK, "NUM_PROXIES": 2}
+
+
+class BehindTheFrontendProxyTests(BaseCase):
+    """The browser reaches the API through the frontend's /api (Next.js rewrites)."""
+
+    FRONTEND = "https://timber.vercel.app"
+    BACKEND_HOST = "timber-api.onrender.com"
+
+    def setUp(self):
+        super().setUp()
+        get_user_model().objects.create_user(
+            username="asha@example.com", email="asha@example.com", password="sawdust-and-glue-42",
+        )
+
+    def proxied(self, client, path, data=None, origin=FRONTEND, **extra):
+        """A request as the proxy delivers it: the browser's Origin, the backend's Host, HTTPS."""
+        kwargs = {"HTTP_HOST": self.BACKEND_HOST, "HTTP_ORIGIN": origin, "secure": True, **extra}
+        if data is None:
+            return client.get(path, **kwargs)
+        return client.post(path, data, format="json", **kwargs)
+
+    @override_settings(CSRF_TRUSTED_ORIGINS=[FRONTEND], ALLOWED_HOSTS=[BACKEND_HOST])
+    def test_sign_in_and_a_csrf_protected_post_from_the_frontend_origin(self):
+        client = APIClient(enforce_csrf_checks=True)
+        csrf = self.proxied(client, "/api/auth/csrf/")
+        self.assertEqual(csrf.cookies["csrftoken"]["domain"], "")  # host-only: the frontend's host
+
+        login = self.proxied(
+            client, "/api/auth/login/", {"email": "asha@example.com", "password": "sawdust-and-glue-42"},
+            HTTP_X_CSRFTOKEN=csrf.data["csrfToken"],
+        )
+        self.assertEqual(login.status_code, 200, login.content)
+        session = login.cookies["sessionid"]
+        self.assertEqual(session["domain"], "")
+        self.assertEqual(session["samesite"], "Lax")
+        self.assertTrue(session["httponly"])
+        self.assertEqual(self.proxied(client, "/api/auth/me/").data["user"]["email"], "asha@example.com")
+
+        token = login.data["csrfToken"]
+        self.assertEqual(self.proxied(client, "/api/auth/logout/", {}).status_code, 403)  # no token
+        evil = self.proxied(client, "/api/auth/logout/", {}, origin="https://evil.example", HTTP_X_CSRFTOKEN=token)
+        self.assertEqual(evil.status_code, 403)  # another site's Origin
+        self.assertIn("Origin", evil.json()["detail"])
+        self.assertEqual(self.proxied(client, "/api/auth/logout/", {}, HTTP_X_CSRFTOKEN=token).status_code, 200)
+        self.assertIsNone(self.proxied(client, "/api/auth/me/").data["user"])
+
+    @override_settings(REST_FRAMEWORK=BEHIND_VERCEL_AND_RENDER)
+    def test_rate_limits_key_on_the_visitor_behind_both_proxies(self):
+        def login(forwarded_for):
+            return self.client.post(
+                "/api/auth/login/", {"email": "x@example.com", "password": "wrong"}, format="json",
+                REMOTE_ADDR="10.9.9.9", HTTP_X_FORWARDED_FOR=forwarded_for,
+            ).status_code
+
+        # Render appends Vercel's address: one visitor through different Vercel servers.
+        codes = [login(f"203.0.113.7, 76.76.21.{i}") for i in range(11)]
+        self.assertEqual(codes[-1], 429)
+        # Or Render passes the header on as Vercel set it: still that visitor.
+        self.assertEqual(login("203.0.113.7"), 429)
+        # Another visitor through the same Vercel server is unaffected.
+        self.assertEqual(login("198.51.100.4, 76.76.21.0"), 400)
+
+
 S = OrderSnapshot.Status
 
 
@@ -996,7 +1063,7 @@ class SettingsFromEnvironmentTests(SimpleTestCase):
         "print(json.dumps({'debug': settings.DEBUG, 'ssl': settings.SECURE_SSL_REDIRECT, "
         "'hsts': settings.SECURE_HSTS_SECONDS, 'cookie': settings.SESSION_COOKIE_SECURE, "
         "'db': settings.DATABASES['default']['ENGINE'], 'csrf': settings.CSRF_TRUSTED_ORIGINS, "
-        "'cors': settings.CORS_ALLOWED_ORIGINS, 'cookie_domain': settings.SESSION_COOKIE_DOMAIN, "
+        "'cookie_domain': settings.SESSION_COOKIE_DOMAIN, "
         "'cache': settings.CACHES['default']['BACKEND'], "
         "'proxies': settings.REST_FRAMEWORK['NUM_PROXIES']}))"
     )
@@ -1035,19 +1102,18 @@ class SettingsFromEnvironmentTests(SimpleTestCase):
         result = self.load(
             DJANGO_DEBUG="False",
             DJANGO_SECRET_KEY="test-only-not-a-real-key-" + "x" * 40,
-            CORS_ALLOWED_ORIGINS="https://example.com,https://www.example.com",
+            FRONTEND_URL="https://timber.vercel.app/",
             CSRF_TRUSTED_ORIGINS="",
-            SESSION_COOKIE_DOMAIN="",
             CACHE_BACKEND="db",
-            NUM_PROXIES="1",
+            NUM_PROXIES="2",
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         loaded = json.loads(result.stdout)
-        self.assertEqual(loaded["csrf"], loaded["cors"])  # trusted origins default to the frontend's
-        self.assertIsNone(loaded["cookie_domain"])  # host-only cookie on the API
+        self.assertEqual(loaded["csrf"], ["https://timber.vercel.app"])  # defaults to the frontend's origin
+        self.assertIsNone(loaded["cookie_domain"])  # host-only: the cookie stays on the frontend's host
         self.assertTrue(loaded["cookie"])
         self.assertEqual(loaded["cache"], "django.core.cache.backends.db.DatabaseCache")
-        self.assertEqual(loaded["proxies"], 1)
+        self.assertEqual(loaded["proxies"], 2)
 
     def test_development_boots_without_secret_key(self):
         result = self.load(DJANGO_DEBUG="True", DJANGO_SECRET_KEY="", DATABASE_URL="")

@@ -9,9 +9,9 @@ DJANGO_DEBUG=True gives a local development setup. With it off (the default)
 the production checks and security settings below apply.
 """
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import dj_database_url
-from corsheaders.defaults import default_headers
 from decouple import Csv, config
 from django.core.exceptions import ImproperlyConfigured
 
@@ -44,14 +44,12 @@ INSTALLED_APPS = [
 
     # Third party apps
     'rest_framework',
-    'corsheaders',
 
     # Our apps
     'products',
 ]
 
 MIDDLEWARE = [
-    'corsheaders.middleware.CorsMiddleware',  # must come first
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -136,48 +134,35 @@ MEDIA_ROOT = BASE_DIR / 'media'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
-# --- CORS and CSRF ----------------------------------------------------------
+# --- Frontend, CSRF and cookies ---------------------------------------------
 
-# Signing in sets an httpOnly session cookie on the API's host; the frontend
-# sends it with `credentials: include`. The browser only does that when the
-# frontend and API are the same *site* (same registrable domain, e.g.
-# example.com and api.example.com; or localhost on any port), because the
-# cookie is SameSite=Lax. So in development use localhost for both, never
-# localhost for one and 127.0.0.1 for the other.
+# The browser never calls this backend directly. It calls /api on the
+# frontend's own origin, and Next.js forwards the request here (see
+# frontend/src/lib/apiUrl.mjs). So the sign-in cookie is set on, and only ever
+# sent to, the frontend's host: a first-party cookie, even though this backend
+# runs on another site (*.onrender.com behind *.vercel.app). No CORS is needed.
+# The Django admin is used on this backend's own address, also same-origin.
 
-# Origins (scheme://host[:port]) of the frontend that may call the API.
-CORS_ALLOWED_ORIGINS = config(
-    "CORS_ALLOWED_ORIGINS",
-    default="http://localhost:3000",
-    cast=Csv(),
-)
-# Let the browser send and receive the session cookie on cross-origin calls.
-CORS_ALLOW_CREDENTIALS = True
-CORS_ALLOW_HEADERS = (
-    *default_headers,
-    "x-country-code",
-    "x-timezone",
-    "x-locale",
-)
-# Let the browser read how long to wait after a rate limit (429).
-CORS_EXPOSE_HEADERS = ["Retry-After"]
-# Origins allowed to make unsafe (POST, ...) requests with the session cookie:
-# the frontend, plus the API's own origin for the admin. With scheme.
-# Defaults to the CORS origins, also when set but empty.
-CSRF_TRUSTED_ORIGINS = config("CSRF_TRUSTED_ORIGINS", default="", cast=Csv()) or list(CORS_ALLOWED_ORIGINS)
+# The frontend's address, for links in emails and as the trusted origin below.
+FRONTEND_URL = config("FRONTEND_URL", default="http://localhost:3000").rstrip("/")
+_frontend = urlsplit(FRONTEND_URL)
+FRONTEND_ORIGIN = f"{_frontend.scheme}://{_frontend.netloc}"
 
-# --- Session and CSRF cookies -----------------------------------------------
+# Origins allowed to send POSTs with the cookie (scheme://host[:port]). The
+# browser's Origin header is the frontend's, while the request reaches Django
+# with the backend's Host, so Django can't match them itself. Defaults to the
+# frontend's origin, also when set but empty. The admin is same-origin and
+# needs no entry.
+CSRF_TRUSTED_ORIGINS = config("CSRF_TRUSTED_ORIGINS", default="", cast=Csv()) or [FRONTEND_ORIGIN]
 
-# Empty means the cookie belongs to the API host alone (api.example.com), which
-# is all the frontend needs. Set ".example.com" only to share it with sibling
-# subdomains.
-SESSION_COOKIE_DOMAIN = config("SESSION_COOKIE_DOMAIN", default="") or None
-CSRF_COOKIE_DOMAIN = config("CSRF_COOKIE_DOMAIN", default="") or None
-# Lax: sent on requests from the same site (the frontend's subdomain), not
-# from other sites. "None" would be needed only if the frontend lived on a
-# different registrable domain, and then requires Secure.
-SESSION_COOKIE_SAMESITE = config("SESSION_COOKIE_SAMESITE", default="Lax")
-CSRF_COOKIE_SAMESITE = config("CSRF_COOKIE_SAMESITE", default="Lax")
+# Host-only cookies (no Domain attribute): they belong to the host the browser
+# talked to, the frontend's, and to nothing else. SameSite=Lax: the frontend's
+# pages are the same site as its /api, so they're always sent; a POST from
+# another site never carries them.
+SESSION_COOKIE_DOMAIN = None
+CSRF_COOKIE_DOMAIN = None
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SAMESITE = "Lax"
 SESSION_COOKIE_HTTPONLY = True
 # JavaScript never reads the CSRF cookie: the frontend gets the token from
 # GET /api/auth/csrf/ and keeps it in memory.
@@ -196,8 +181,12 @@ REST_FRAMEWORK = {
     ],
     # JSON only: an HTML form on another site cannot post to the API.
     'DEFAULT_PARSER_CLASSES': ['rest_framework.parsers.JSONParser'],
-    # How many proxies sit in front and append to X-Forwarded-For (1 on Render).
-    # Rate limits key on the client address; with 0 the socket address is used.
+    # Rate limits key on the client address. With 0, the socket address is used
+    # (right locally: Next's dev proxy adds no X-Forwarded-For). Otherwise the
+    # address this many entries from the end of X-Forwarded-For, or its first
+    # entry if it has fewer. Production (visitor -> Vercel -> Render -> Django):
+    # Vercel sets X-Forwarded-For to the visitor's address, Render may append
+    # Vercel's; 2 finds the visitor either way. See the README.
     'NUM_PROXIES': config("NUM_PROXIES", default=0, cast=int),
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticatedOrReadOnly',
@@ -236,8 +225,7 @@ DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="orders@localhost")
 # Optional: the shop's own address, blind-copied on every order email.
 ORDER_NOTIFY_EMAIL = config("ORDER_NOTIFY_EMAIL", default="")
 SITE_NAME = config("SITE_NAME", default="TimberCraft")
-# Used for links in emails.
-FRONTEND_URL = config("FRONTEND_URL", default="http://localhost:3000").rstrip("/")
+# Links in emails use FRONTEND_URL (above).
 # How long a password-reset link stays valid, in seconds (default 3 hours).
 PASSWORD_RESET_TIMEOUT = config("PASSWORD_RESET_TIMEOUT", default=60 * 60 * 3, cast=int)
 # How long the email-verification link sent at sign-up stays valid (default 3 days).
