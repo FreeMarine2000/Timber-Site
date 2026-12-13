@@ -36,8 +36,10 @@ services:
         value: "2"
       - key: CACHE_BACKEND
         value: db
+      # Close the Neon connection after each request, so an idle open one can't
+      # keep Neon's compute from sleeping (its docs don't say it wouldn't).
       - key: DATABASE_CONN_MAX_AGE
-        value: "60"
+        value: "0"
       - key: SITE_NAME
         value: TimberCraft
       # Asked for when the Blueprint is created (values in DEPLOY.md):

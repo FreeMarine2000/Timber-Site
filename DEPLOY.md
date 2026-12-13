@@ -176,7 +176,7 @@ cd backend
 | `DJANGO_BEHIND_TLS_PROXY` | `True` | Render ends HTTPS; trust its `X-Forwarded-Proto`. |
 | `NUM_PROXIES` | `2` | Visitor → Vercel → Render (README, "Accounts and sign-in"). |
 | `CACHE_BACKEND` | `db` | Rate-limit counts shared by both gunicorn workers. The build creates the table. |
-| `DATABASE_CONN_MAX_AGE` | `60` | Reuse a Neon connection for up to a minute. |
+| `DATABASE_CONN_MAX_AGE` | `0` | A new Neon connection per request, so no idle connection keeps Neon's compute awake (free plan: 100 compute hours a month). |
 | `SITE_NAME` | `TimberCraft` | Name in emails. |
 
 ### Render (backend), asked for when the Blueprint is created
