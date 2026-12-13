@@ -2,8 +2,10 @@
 export const metadata = {
   title: 'Your order',
   robots: { index: false },
-  // The address carries a token or order reference: never send it to other sites.
-  referrer: 'no-referrer',
+  // The address carries a token or order reference: never send it to other
+  // sites. 'same-origin', not 'no-referrer': with no-referrer a browser may send
+  // "Origin: null" on this page's own API POSTs, which the CSRF check refuses.
+  referrer: 'same-origin',
 };
 
 export default function Layout({ children }) {
