@@ -57,6 +57,8 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    # API responses carry personal data: never let a CDN or browser cache them.
+    'products.middleware.NoStoreApiMiddleware',
 ]
 
 ROOT_URLCONF = 'timber_backend.urls'

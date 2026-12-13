@@ -626,6 +626,10 @@ class BehindTheFrontendProxyTests(BaseCase):
         self.assertEqual(self.proxied(client, "/api/auth/logout/", {}, HTTP_X_CSRFTOKEN=token).status_code, 200)
         self.assertIsNone(self.proxied(client, "/api/auth/me/").data["user"])
 
+    def test_api_responses_are_never_cached(self):
+        for path in ("/api/auth/csrf/", "/api/auth/me/", "/api/products/"):
+            self.assertEqual(self.client.get(path)["Cache-Control"], "no-store", path)
+
     @override_settings(REST_FRAMEWORK=BEHIND_VERCEL_AND_RENDER)
     def test_rate_limits_key_on_the_visitor_behind_both_proxies(self):
         def login(forwarded_for):
