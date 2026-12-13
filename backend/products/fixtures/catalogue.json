@@ -1,0 +1,86 @@
+[
+{
+  "model": "products.category",
+  "pk": 1,
+  "fields": {
+    "name": "Hardwood",
+    "slug": "hardwood",
+    "description": "Durable and dense wood perfect for furniture and flooring",
+    "created_at": "2026-01-02T05:47:37.306Z"
+  }
+},
+{
+  "model": "products.category",
+  "pk": 2,
+  "fields": {
+    "name": "Softwood",
+    "slug": "softwood",
+    "description": "Lightweight wood ideal for construction and framing",
+    "created_at": "2026-01-02T05:48:04.588Z"
+  }
+},
+{
+  "model": "products.category",
+  "pk": 3,
+  "fields": {
+    "name": "Exotic",
+    "slug": "exotic",
+    "description": "Rare and beautiful woods from around the world",
+    "created_at": "2026-01-02T05:48:21.718Z"
+  }
+},
+{
+  "model": "products.product",
+  "pk": 1,
+  "fields": {
+    "name": "Oak Hardwood Planks",
+    "slug": "oak-hardwood-planks",
+    "category": 1,
+    "wood_type": "hardwood",
+    "description": "Premium oak planks with beautiful grain patterns. Perfect for high-end furniture and flooring.",
+    "price": "125.00",
+    "unit": "per board foot",
+    "stock": 50,
+    "image": "",
+    "is_featured": false,
+    "created_at": "2026-01-02T05:49:18.584Z",
+    "updated_at": "2026-01-02T05:49:18.584Z"
+  }
+},
+{
+  "model": "products.product",
+  "pk": 2,
+  "fields": {
+    "name": "Pine Lumber",
+    "slug": "pine-lumber",
+    "category": 2,
+    "wood_type": "softwood",
+    "description": "Affordable and versatile pine lumber for construction projects.",
+    "price": "45.00",
+    "unit": "per board foot",
+    "stock": 100,
+    "image": "",
+    "is_featured": false,
+    "created_at": "2026-01-02T05:49:57.288Z",
+    "updated_at": "2026-01-02T05:49:57.288Z"
+  }
+},
+{
+  "model": "products.product",
+  "pk": 3,
+  "fields": {
+    "name": "Mahogany Premium",
+    "slug": "mahogany-premium",
+    "category": 3,
+    "wood_type": "exotic",
+    "description": "Luxurious mahogany with rich reddish-brown color. Highly sought after for fine furniture.",
+    "price": "185.00",
+    "unit": "per board foot",
+    "stock": 30,
+    "image": "",
+    "is_featured": false,
+    "created_at": "2026-01-02T05:50:37.751Z",
+    "updated_at": "2026-01-02T05:50:37.751Z"
+  }
+}
+]

@@ -14,7 +14,7 @@ from django.core import mail
 from django.core.cache import cache
 from django.core.management import CommandError, call_command
 from django.conf import settings
-from django.test import SimpleTestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
 
@@ -691,6 +691,15 @@ class ResendEmailTests(BaseCase):
             self.assertEqual(self.register().status_code, 201)
             self.client.logout()
             self.assertEqual(self.order([{"product_id": self.oak.id}]).status_code, 201)  # guest order
+
+
+class StarterCatalogueTests(TestCase):
+    def test_catalogue_fixture_loads_into_a_fresh_database(self):
+        call_command("loaddata", "catalogue", verbosity=0)
+        self.assertEqual(Product.objects.count(), 3)
+        self.assertTrue(all(p.stock > 0 and p.price > 0 for p in Product.objects.all()))
+        # Next ids continue after the fixture's (Postgres sequences were reset).
+        self.assertGreater(Category.objects.create(name="New", slug="new").pk, 3)
 
 
 class HealthCheckTests(BaseCase):
