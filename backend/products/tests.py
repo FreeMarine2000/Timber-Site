@@ -647,6 +647,18 @@ class BehindTheFrontendProxyTests(BaseCase):
         self.assertEqual(login("198.51.100.4, 76.76.21.0"), 400)
 
 
+
+class HealthCheckTests(BaseCase):
+    @override_settings(ALLOWED_HOSTS=["timber-api.onrender.com"], SECURE_SSL_REDIRECT=True)
+    def test_healthz_answers_any_host_over_plain_http_without_the_database(self):
+        with self.assertNumQueries(0):
+            response = self.client.get("/healthz", HTTP_HOST="10.0.0.5:10000")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b"ok")
+        # The same request to the API is refused: the settings did apply.
+        self.assertEqual(self.client.get("/api/products/", HTTP_HOST="10.0.0.5:10000").status_code, 400)
+
+
 S = OrderSnapshot.Status
 
 
@@ -1068,7 +1080,8 @@ class SettingsFromEnvironmentTests(SimpleTestCase):
         "'hsts': settings.SECURE_HSTS_SECONDS, 'cookie': settings.SESSION_COOKIE_SECURE, "
         "'db': settings.DATABASES['default']['ENGINE'], 'csrf': settings.CSRF_TRUSTED_ORIGINS, "
         "'cookie_domain': settings.SESSION_COOKIE_DOMAIN, "
-        "'cache': settings.CACHES['default']['BACKEND'], "
+        "'cache': settings.CACHES['default']['BACKEND'], 'hosts': settings.ALLOWED_HOSTS, "
+        "'static': settings.STORAGES['staticfiles']['BACKEND'], "
         "'proxies': settings.REST_FRAMEWORK['NUM_PROXIES']}))"
     )
 
@@ -1118,6 +1131,18 @@ class SettingsFromEnvironmentTests(SimpleTestCase):
         self.assertTrue(loaded["cookie"])
         self.assertEqual(loaded["cache"], "django.core.cache.backends.db.DatabaseCache")
         self.assertEqual(loaded["proxies"], 2)
+
+    def test_render_host_is_allowed_and_static_files_are_hashed(self):
+        result = self.load(
+            DJANGO_DEBUG="False",
+            DJANGO_SECRET_KEY="test-only-not-a-real-key-" + "x" * 40,
+            DJANGO_ALLOWED_HOSTS="timber.vercel.app",
+            RENDER_EXTERNAL_HOSTNAME="timber-api.onrender.com",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        loaded = json.loads(result.stdout)
+        self.assertEqual(loaded["hosts"], ["timber.vercel.app", "timber-api.onrender.com"])
+        self.assertEqual(loaded["static"], "whitenoise.storage.CompressedManifestStaticFilesStorage")
 
     def test_development_boots_without_secret_key(self):
         result = self.load(DJANGO_DEBUG="True", DJANGO_SECRET_KEY="", DATABASE_URL="")

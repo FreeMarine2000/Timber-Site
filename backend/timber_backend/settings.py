@@ -31,6 +31,9 @@ if not SECRET_KEY:
 
 # Comma-separated host names, e.g. "api.example.com,example.com".
 ALLOWED_HOSTS = config("DJANGO_ALLOWED_HOSTS", default="localhost,127.0.0.1", cast=Csv())
+# Render sets this to the service's own onrender.com host name.
+if RENDER_HOST := config("RENDER_EXTERNAL_HOSTNAME", default=""):
+    ALLOWED_HOSTS.append(RENDER_HOST)
 
 # --- Applications -----------------------------------------------------------
 
@@ -50,7 +53,11 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    # First: answers /healthz before the host check and HTTPS redirect.
+    'products.middleware.HealthCheckMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    # Serves collected static files (the admin's CSS and JS) from gunicorn.
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -128,8 +135,19 @@ USE_TZ = True
 # --- Static and media files -------------------------------------------------
 
 STATIC_URL = 'static/'
-# Where `manage.py collectstatic` gathers files for production serving.
+# Where `manage.py collectstatic` gathers files; WhiteNoise serves them.
 STATIC_ROOT = BASE_DIR / 'staticfiles'
+STORAGES = {
+    # Uploaded files (product images) on local disk. On Render's free plan the
+    # disk is wiped on every deploy and restart: see DEPLOY.md.
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    # In production, hashed and compressed copies that browsers may cache
+    # forever (needs collectstatic). In development, files as they are.
+    "staticfiles": {"BACKEND": (
+        "django.contrib.staticfiles.storage.StaticFilesStorage" if DEBUG
+        else "whitenoise.storage.CompressedManifestStaticFilesStorage"
+    )},
+}
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
@@ -247,4 +265,28 @@ CSRF_COOKIE_SECURE = config("CSRF_COOKIE_SECURE", default=not DEBUG, cast=bool)
 # Browsers remember HSTS for this many seconds; start small and raise it once
 # HTTPS is known to work everywhere (e.g. 31536000 for a year).
 SECURE_HSTS_SECONDS = config("DJANGO_SECURE_HSTS_SECONDS", default=0 if DEBUG else 3600, cast=int)
+# Covers only hosts under this one (e.g. *.your-api.onrender.com): none exist.
+SECURE_HSTS_INCLUDE_SUBDOMAINS = not DEBUG
+SILENCED_SYSTEM_CHECKS = [
+    # HSTS preload: a host under the shared onrender.com domain can't be
+    # submitted to browsers' preload list, so the setting would mean nothing.
+    "security.W021",
+]
 SECURE_CONTENT_TYPE_NOSNIFF = True
+
+# --- Logging ----------------------------------------------------------------
+
+# Everything to the console, which Render shows as the service's logs. Without
+# this, Django sends 500 errors only by email to ADMINS (none are set).
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"plain": {"format": "%(levelname)s %(name)s: %(message)s"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "plain"}},
+    "root": {"handlers": ["console"], "level": "INFO"},
+    "loggers": {
+        # Request errors (500s, refused hosts) at WARNING and up; the access log
+        # comes from gunicorn.
+        "django": {"handlers": ["console"], "level": "WARNING", "propagate": False},
+    },
+}

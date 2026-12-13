@@ -63,6 +63,15 @@ jobs:
         run: python manage.py makemigrations --check --dry-run
       - name: Tests
         run: python manage.py test products
+      - name: Production settings pass check --deploy
+        env:
+          DJANGO_DEBUG: "False"
+          DJANGO_BEHIND_TLS_PROXY: "True"
+          RENDER_EXTERNAL_HOSTNAME: timber-api.onrender.com
+        run: |
+          export DJANGO_SECRET_KEY="$(openssl rand -hex 40)"
+          python manage.py collectstatic --no-input --verbosity 0
+          python manage.py check --deploy --fail-level WARNING
 
   frontend:
     runs-on: ubuntu-latest

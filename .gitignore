@@ -16,3 +16,7 @@ venv/
 # Node / Next.js
 node_modules/
 .next/
+
+# Django: collectstatic output and uploaded files
+backend/staticfiles/
+backend/media/
