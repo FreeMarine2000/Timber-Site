@@ -22,12 +22,9 @@ Write each value down as you go. Each one is pasted somewhere in a later step.
 
 ### 1.1 Neon: the database
 
-1. Sign up at <https://neon.com> and create a project.
-   - **Name:** `timber`.
-   - **Postgres version:** 17. CI tests on 17.
-   - **Region:** AWS Asia Pacific (Singapore). This is where `render.yaml` puts the backend.
-     If you pick another region, change `region:` in `render.yaml` to the closest Render
-     region first.
+1. The project already exists: **Timber-site** (`small-frog-06476828`), Postgres 18,
+   AWS Asia Pacific (Singapore), the region `render.yaml` uses. CI tests on Postgres 18 to
+   match. For a new project, choose the same version and region.
 2. On the project dashboard, click **Connect**.
 3. **Turn "Connection pooling" off.** The string you need is the direct one: its host has
    no `-pooler`. Django, migrations and `pg_dump` all use it.

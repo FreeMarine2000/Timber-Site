@@ -180,8 +180,8 @@ from the Actions tab. Its checks are:
 
 - **backend (sqlite)** and **backend (postgres)**: `manage.py check`, no missing migrations
   (`makemigrations --check --dry-run`), and all backend tests. They run once on SQLite and
-  once on Postgres 17, the database production uses. Python 3.13, with `DJANGO_DEBUG=True`
-  as locally. Then `collectstatic` and `check --deploy` with production settings (debug off).
+  once on Postgres 18, the version of the production database on Neon. Python 3.13, with
+  `DJANGO_DEBUG=True` as locally. Then `collectstatic` and `check --deploy` with production settings (debug off).
 - **frontend**: `npm ci`, lint, tests and a production build, on the Node version in
   `frontend/.nvmrc`.
 - **proxy**: starts the backend and a production build of the frontend, then signs in

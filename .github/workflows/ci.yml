@@ -27,7 +27,7 @@ jobs:
       # Started for both legs (services cannot depend on the matrix); only the
       # postgres leg points DATABASE_URL at it. Production runs on Postgres.
       postgres:
-        image: postgres:17
+        image: postgres:18
         env:
           POSTGRES_USER: timber
           POSTGRES_PASSWORD: timber
