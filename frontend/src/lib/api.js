@@ -1,11 +1,11 @@
 import axios from 'axios';
-import { API_URL } from '@/lib/apiUrl.mjs';
+import { apiBaseUrl } from '@/lib/apiUrl.mjs';
 
 export const api = axios.create({
-  baseURL: API_URL,
-  // Send and receive the httpOnly session cookie. JavaScript never sees a
+  // In the browser: /api on this site, forwarded to the backend by Next.js,
+  // so the httpOnly session cookie is first-party. JavaScript never sees a
   // login token; see backend/products/auth_views.py.
-  withCredentials: true,
+  baseURL: apiBaseUrl(),
   headers: {
     'Content-Type': 'application/json',
   },
