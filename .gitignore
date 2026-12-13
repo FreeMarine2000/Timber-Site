@@ -21,3 +21,4 @@ node_modules/
 backend/staticfiles/
 backend/media/
 .neon
+.vercel

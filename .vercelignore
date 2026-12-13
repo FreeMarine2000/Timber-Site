@@ -1,0 +1,9 @@
+# What `vercel deploy` uploads from the repo root. Vercel builds only frontend/
+# (the project's Root Directory), so nothing else is sent: not the backend, and
+# not .env.local or .neon, which hold database and Vercel credentials.
+/*
+!/frontend
+/frontend/node_modules
+/frontend/.next
+/frontend/.env*
+!/frontend/.env.example
