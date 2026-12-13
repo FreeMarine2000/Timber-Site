@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint --max-warnings=0",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "node --test e2e/*.test.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.7",
