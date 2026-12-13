@@ -25,6 +25,8 @@ jobs:
       DJANGO_DEBUG: "False"
     steps:
       - name: Check the secret is set
+        # Runs before checkout, when backend/ (the default directory) is missing.
+        working-directory: .
         run: test -n "$DATABASE_URL" || { echo "Add the DATABASE_URL repository secret (DEPLOY.md)."; exit 1; }
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
