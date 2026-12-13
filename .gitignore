@@ -20,3 +20,4 @@ node_modules/
 # Django: collectstatic output and uploaded files
 backend/staticfiles/
 backend/media/
+.neon
