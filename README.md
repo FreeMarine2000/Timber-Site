@@ -111,11 +111,25 @@ example a daily Render cron job).
   cannot read it), `SameSite=Lax`, and `Secure` when debug is off. Unsafe requests also
   send a CSRF token, which the frontend gets from `GET /api/auth/csrf/` and keeps in memory;
   the CSRF cookie is httpOnly too. The API accepts JSON bodies only.
-- **Same site.** The browser sends the cookie only when the frontend and the API are the
-  same site. Locally, open the frontend at `http://localhost:3000` and keep the API at
-  `http://localhost:8000` (not `127.0.0.1`: that counts as a different site). In
-  production, put them on one registrable domain, e.g. `example.com` for the frontend and
-  `api.example.com` for the API.
+- **The browser only talks to the frontend.** API calls go to `/api/...` on the
+  frontend's own address, and Next.js forwards them to the backend (rewrites in
+  `frontend/next.config.mjs`, target `BACKEND_ORIGIN`; `/media/...` too). So the cookies
+  are set on the frontend's host and are first-party, even with the backend on another
+  site (`*.onrender.com` behind `*.vercel.app`): Safari and private windows, which drop
+  third-party cookies, stay signed in. The cookies have no `Domain` attribute and are
+  `SameSite=Lax`, fixed in `settings.py`. No CORS is involved. Locally the same happens
+  with `localhost:3000` forwarding to `localhost:8000`.
+- **CSRF.** The browser's `Origin` is the frontend's, so `CSRF_TRUSTED_ORIGINS` must hold
+  the frontend's origin. It defaults to the origin of `FRONTEND_URL`. A Vercel preview
+  deployment has its own address: add it to `CSRF_TRUSTED_ORIGINS` to sign in there. The
+  Django admin is used directly on the backend's address and needs no entry.
+- **Client address.** Rate limits count per client address, read from `X-Forwarded-For`
+  as `NUM_PROXIES` says. Locally it's `0` (Next's proxy adds no `X-Forwarded-For`). In
+  production the chain is visitor → Vercel → Render: Vercel sets `X-Forwarded-For` to the
+  visitor's address, and Render may append Vercel's. `NUM_PROXIES=2` finds the visitor in
+  both cases. The backend's own `onrender.com` address is public, so a client calling it
+  directly can put a made-up address in that header and get round the per-address limits;
+  the per-email limits on sign-in and password reset still apply.
 - **Email verification.** Sign-up emails a link to `/verify-email`. Until it is opened, the
   account can browse and get quotes but cannot place orders. Guest checkout (no account) is
   not affected. Accounts created before verification existed were marked verified.
@@ -129,20 +143,27 @@ example a daily Render cron job).
 
 ### Production example
 
-Frontend at `https://example.com`, API at `https://api.example.com` behind Render:
+Frontend on Vercel at `https://timber.vercel.app`, backend on Render at
+`https://timber-api.onrender.com`.
+
+Render (backend):
 
 ```
-DJANGO_ALLOWED_HOSTS=api.example.com
-CORS_ALLOWED_ORIGINS=https://example.com,https://www.example.com
-CSRF_TRUSTED_ORIGINS=https://example.com,https://www.example.com,https://api.example.com
-FRONTEND_URL=https://example.com
+DJANGO_ALLOWED_HOSTS=timber-api.onrender.com,timber.vercel.app
+FRONTEND_URL=https://timber.vercel.app
 DJANGO_BEHIND_TLS_PROXY=True
-NUM_PROXIES=1
+NUM_PROXIES=2
 CACHE_BACKEND=db
 ```
 
-and `NEXT_PUBLIC_API_URL=https://api.example.com/api` for the frontend. Leave the cookie
-domain empty: the cookie belongs to `api.example.com`, the only host that needs it.
+Vercel (frontend), for the build: `BACKEND_ORIGIN=https://timber-api.onrender.com`. The
+rewrites are fixed at build time, so redeploy after changing it; a Vercel build without it
+fails on purpose.
+
+Vercel gives a proxied request 120 seconds
+([limits](https://vercel.com/docs/limits)), enough for a free Render service waking from
+sleep (about a minute, [Render](https://render.com/docs/free)). API responses are sent
+`Cache-Control: no-store`, so Vercel's CDN never caches one visitor's answer for another.
 
 ## Tests
 
@@ -176,6 +197,10 @@ from the Actions tab. Its checks are:
   as locally. Production settings are tested separately with debug off.
 - **frontend**: `npm ci`, lint, tests and a production build, on the Node version in
   `frontend/.nvmrc`.
+- **proxy**: starts the backend and a production build of the frontend, then signs in
+  through the frontend's `/api` (`frontend/e2e/proxy.test.mjs`): the cookies come back
+  first-party, and a CSRF-protected POST works only with the token and the frontend's
+  `Origin`.
 
 To run what CI runs before pushing:
 
@@ -203,22 +228,19 @@ the files.
 | `DJANGO_ALLOWED_HOSTS` | `localhost,127.0.0.1` | Comma-separated host names the backend answers to. |
 | `DATABASE_URL` | SQLite file | Any database URL, e.g. `postgres://user:pass@host:5432/timber?sslmode=require`. |
 | `DATABASE_CONN_MAX_AGE` | `0` | Seconds to keep database connections open. |
-| `CORS_ALLOWED_ORIGINS` | `http://localhost:3000` | Frontend origins allowed to call the API with the session cookie. |
-| `CSRF_TRUSTED_ORIGINS` | the CORS origins | Origins allowed to send POSTs with the cookie: the frontend, and the API's own origin for the admin. With scheme. |
-| `SESSION_COOKIE_DOMAIN`, `CSRF_COOKIE_DOMAIN` | empty (API host only) | Set `.example.com` only to share the cookies with other subdomains. |
-| `SESSION_COOKIE_SAMESITE`, `CSRF_COOKIE_SAMESITE` | `Lax` | Right for a frontend on the same registrable domain. |
+| `CSRF_TRUSTED_ORIGINS` | the origin of `FRONTEND_URL` | Origins allowed to send POSTs with the cookie (with scheme). Add Vercel preview addresses here to sign in on them. |
 | `SESSION_COOKIE_SECURE`, `CSRF_COOKIE_SECURE` | on when debug is off | Send the cookies over HTTPS only. |
 | `SESSION_COOKIE_AGE` | `1209600` (2 weeks) | How long a sign-in lasts, in seconds. |
 | `PASSWORD_RESET_TIMEOUT` | `10800` (3 hours) | How long a password-reset link works, in seconds. |
 | `EMAIL_VERIFICATION_TIMEOUT` | `259200` (3 days) | How long a sign-up confirmation link works, in seconds. |
-| `NUM_PROXIES` | `0` | Proxies in front that add to `X-Forwarded-For` (`1` on Render), so rate limits see the real client address. |
+| `NUM_PROXIES` | `0` | How far from the end of `X-Forwarded-For` the client address is, so rate limits see the visitor: `0` locally, `2` behind Vercel and Render (see Accounts). |
 | `CACHE_BACKEND` | `locmem` | `db` shares rate-limit counts between server processes; needs `createcachetable`. |
 | `EMAIL_HOST` | empty | SMTP host. Empty prints emails to the console. |
 | `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` | `587`, empty, empty, `True` | SMTP connection. |
 | `DEFAULT_FROM_EMAIL` | `orders@localhost` | Sender of order emails. |
 | `ORDER_NOTIFY_EMAIL` | empty | Optional shop address, blind-copied on every order email. |
 | `SITE_NAME` | `TimberCraft` | Name used in emails. |
-| `FRONTEND_URL` | `http://localhost:3000` | Used for links in emails (orders, verification, password reset). |
+| `FRONTEND_URL` | `http://localhost:3000` | The frontend's address: links in emails, and the default trusted CSRF origin. |
 | `DJANGO_BEHIND_TLS_PROXY` | `False` | Set `True` when a TLS-terminating proxy (e.g. Render) is always in front, so HTTPS is detected. |
 | `DJANGO_SECURE_SSL_REDIRECT` | on when debug is off | Redirect HTTP to HTTPS. |
 | `DJANGO_SECURE_HSTS_SECONDS` | `3600` when debug is off | HSTS lifetime; raise once HTTPS is known to work. |
@@ -230,7 +252,7 @@ production configuration with `python manage.py check --deploy`.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `NEXT_PUBLIC_API_URL` | `http://localhost:8000/api` | Backend API base URL, on the same site as the frontend (see Accounts), read only in `src/lib/apiUrl.mjs`. Built into the bundle, so a change needs a rebuild. Product images are allowed from the same host. |
+| `BACKEND_ORIGIN` | `http://localhost:8000` | Where the backend runs (`scheme://host[:port]`, no path). `/api` and `/media` on the frontend are forwarded there. Server-side only and read at build time, so a change needs a rebuild. Required on Vercel. |
 
 ## Project layout
 
