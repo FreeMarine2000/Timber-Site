@@ -141,24 +141,11 @@ example a daily Render cron job).
   the cache, so with more than one server process set `CACHE_BACKEND=db` and run
   `python manage.py createcachetable` once.
 
-### Production example
+### Production
 
-Frontend on Vercel at `https://timber.vercel.app`, backend on Render at
-`https://timber-api.onrender.com`.
-
-Render (backend):
-
-```
-DJANGO_ALLOWED_HOSTS=timber-api.onrender.com,timber.vercel.app
-FRONTEND_URL=https://timber.vercel.app
-DJANGO_BEHIND_TLS_PROXY=True
-NUM_PROXIES=2
-CACHE_BACKEND=db
-```
-
-Vercel (frontend), for the build: `BACKEND_ORIGIN=https://timber-api.onrender.com`. The
-rewrites are fixed at build time, so redeploy after changing it; a Vercel build without it
-fails on purpose.
+Vercel (frontend), Render (backend, from `render.yaml`), Neon (Postgres) and Resend
+(email). [DEPLOY.md](DEPLOY.md) has every setting, the account steps, the first-run
+commands and the checks after deploying.
 
 Vercel gives a proxied request 120 seconds
 ([limits](https://vercel.com/docs/limits)), enough for a free Render service waking from
@@ -194,13 +181,16 @@ from the Actions tab. Its checks are:
 - **backend (sqlite)** and **backend (postgres)**: `manage.py check`, no missing migrations
   (`makemigrations --check --dry-run`), and all backend tests. They run once on SQLite and
   once on Postgres 17, the database production uses. Python 3.13, with `DJANGO_DEBUG=True`
-  as locally. Production settings are tested separately with debug off.
+  as locally. Then `collectstatic` and `check --deploy` with production settings (debug off).
 - **frontend**: `npm ci`, lint, tests and a production build, on the Node version in
   `frontend/.nvmrc`.
 - **proxy**: starts the backend and a production build of the frontend, then signs in
   through the frontend's `/api` (`frontend/e2e/proxy.test.mjs`): the cookies come back
   first-party, and a CSRF-protected POST works only with the token and the frontend's
   `Origin`.
+
+Two more workflows run on a schedule against the production database (DEPLOY.md): **Refresh
+exchange rate** (daily) and **Back up database** (weekly, encrypted).
 
 To run what CI runs before pushing:
 
@@ -235,9 +225,10 @@ the files.
 | `EMAIL_VERIFICATION_TIMEOUT` | `259200` (3 days) | How long a sign-up confirmation link works, in seconds. |
 | `NUM_PROXIES` | `0` | How far from the end of `X-Forwarded-For` the client address is, so rate limits see the visitor: `0` locally, `2` behind Vercel and Render (see Accounts). |
 | `CACHE_BACKEND` | `locmem` | `db` shares rate-limit counts between server processes; needs `createcachetable`. |
-| `EMAIL_HOST` | empty | SMTP host. Empty prints emails to the console. |
+| `RESEND_API_KEY` | empty | Send email through Resend's HTTP API (used on Render, which blocks SMTP). Wins over `EMAIL_HOST`. |
+| `EMAIL_HOST` | empty | SMTP host. With neither this nor `RESEND_API_KEY`, emails are printed to the console. |
 | `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS` | `587`, empty, empty, `True` | SMTP connection. |
-| `DEFAULT_FROM_EMAIL` | `orders@localhost` | Sender of order emails. |
+| `DEFAULT_FROM_EMAIL` | `orders@localhost` | Sender of every email. With Resend: an address on a verified domain, or `onboarding@resend.dev` until then. |
 | `ORDER_NOTIFY_EMAIL` | empty | Optional shop address, blind-copied on every order email. |
 | `SITE_NAME` | `TimberCraft` | Name used in emails. |
 | `FRONTEND_URL` | `http://localhost:3000` | The frontend's address: links in emails, and the default trusted CSRF origin. |
@@ -257,12 +248,16 @@ production configuration with `python manage.py check --deploy`.
 ## Project layout
 
 ```
+render.yaml                    Render Blueprint for the backend (DEPLOY.md)
+.github/workflows/             CI, daily exchange rate, weekly backup
 backend/
   timber_backend/settings.py   all settings, driven by environment variables
   products/                    models, pricing, money, exchange rates, API views, emails, tests
   products/auth_views.py       sign-up, sign-in, verification, password reset
   products/throttles.py        rate limits for the account endpoints
   products/stock.py            taking and returning product stock
+  products/middleware.py       /healthz, and no-store on API responses
+  products/fixtures/           starter catalogue (loaddata catalogue)
 frontend/
   src/app/                     pages (Next.js app router)
   src/components/              configurator, header, shared layout
